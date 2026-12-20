@@ -43,3 +43,14 @@ tests:
   - contains:
       path: spec.template.spec.initContainers[0].args
       content: --preview=IngressCache,ExternalVolumes
+- it: passes the cluster capability list to the API server
+  template: ate-api-server.yaml
+  documentSelector:
+    path: kind
+    value: Deployment
+  set:
+    allowedAddCapabilities: [SYS_ADMIN, NET_ADMIN]
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].args
+      content: --allowed-add-capabilities=SYS_ADMIN,NET_ADMIN

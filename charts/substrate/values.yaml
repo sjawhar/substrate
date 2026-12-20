@@ -25,6 +25,10 @@
 # `ExternalVolumes` is required for external volume APIs and mounts.
 preview: []
 
+# -- Additional Linux capabilities actor containers may request on every
+# sandbox class. Names omit `CAP_`; `ALL` is rejected.
+allowedAddCapabilities: []
+
 # -- Data plane of the router and the egress gateway: `envoy` or
 # `agentgateway`. See "Data plane".
 atenetDataPlane: envoy

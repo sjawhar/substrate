@@ -369,6 +369,11 @@ var Registry = []Setting{
 	},
 
 	{
+		Key: "allowedAddCapabilities", Env: "ATE_ALLOWED_ADD_CAPABILITIES", Flag: "allowed-add-capabilities", Kind: KindString,
+		Usage: "Additional Linux capabilities actor containers may add, comma-separated",
+	},
+
+	{
 		Key: "benchmark.actorMemory", Env: "BENCHMARK_ACTOR_MEMORY", Flag: "benchmark-actor-memory",
 		Kind:  KindString,
 		Usage: "Memory limit for benchmark actors",

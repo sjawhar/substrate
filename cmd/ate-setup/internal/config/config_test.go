@@ -80,6 +80,7 @@ func loadEnv(t *testing.T) {
 		"ATE_INSTALL_PPROF",
 		"ATE_INSTALL_ROLLOUT_TIMEOUT",
 		"ATE_OTLP_ENDPOINT",
+		"ATE_ALLOWED_ADD_CAPABILITIES",
 		"ATE_PREVIEW",
 		"BENCHMARK_ACTOR_MEMORY",
 		"BUCKET_NAME",
@@ -654,6 +655,37 @@ func TestLoadPreviewGates(t *testing.T) {
 			got, exported := scriptEnvMap(t, cfg)["ATE_PREVIEW"]
 			if want := strings.Join(tc.want, ","); got != want || exported != (want != "") {
 				t.Errorf("ScriptEnv() ATE_PREVIEW = %q (exported %v), want %q", got, exported, want)
+			}
+		})
+	}
+}
+
+func TestLoadAllowedAddCapabilities(t *testing.T) {
+	for _, tc := range []struct {
+		value   string
+		want    []string
+		wantErr bool
+	}{
+		{value: "", want: nil},
+		{value: "SYS_ADMIN,NET_ADMIN", want: []string{"SYS_ADMIN", "NET_ADMIN"}},
+		{value: "ALL", wantErr: true},
+		{value: "NET_ADIMN", wantErr: true},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			loadEnv(t)
+			t.Setenv("ATE_ALLOWED_ADD_CAPABILITIES", tc.value)
+			cfg, err := Load(Options{})
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("Load succeeded, want invalid capability error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(cfg.AllowedAddCapabilities, tc.want) {
+				t.Errorf("AllowedAddCapabilities = %q, want %q", cfg.AllowedAddCapabilities, tc.want)
 			}
 		})
 	}

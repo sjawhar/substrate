@@ -73,7 +73,10 @@ func ValidateCustom_Container_VolumeMounts(_ context.Context, _ operation.Operat
 	return resources.ValidateNestedMountPaths(fldPath, paths)
 }
 
-func ValidateCustom_Capabilities_Add(_ context.Context, _ operation.Operation, fldPath *field.Path, value, _ []string) field.ErrorList {
+func ValidateCustom_Capabilities_Add(ctx context.Context, _ operation.Operation, fldPath *field.Path, value, _ []string) field.ErrorList {
+	if existing, _ := ctx.Value(existingWorkloadKey{}).(bool); existing {
+		return resources.ValidateKnownAddCapabilities(fldPath, value)
+	}
 	return resources.ValidateAddCapabilities(fldPath, value)
 }
 

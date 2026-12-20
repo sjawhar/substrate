@@ -293,6 +293,9 @@ type Config struct {
 	// component is deployed with: gate names, or "ALL" for all of them.
 	PreviewGates []string
 
+	// AllowedAddCapabilities extends the default for all actor sandbox classes.
+	AllowedAddCapabilities []string
+
 	// APILogLevel is the ate-api-server log level: debug, info, warn, or
 	// error. Empty means none was asked for, which keeps the level an
 	// existing install already has.
@@ -568,6 +571,10 @@ func (c *Config) ScriptEnv() []string {
 	delete(merged, "ATE_PREVIEW")
 	if len(c.PreviewGates) > 0 {
 		merged["ATE_PREVIEW"] = strings.Join(c.PreviewGates, ",")
+	}
+	delete(merged, "ATE_ALLOWED_ADD_CAPABILITIES")
+	if len(c.AllowedAddCapabilities) > 0 {
+		merged["ATE_ALLOWED_ADD_CAPABILITIES"] = strings.Join(c.AllowedAddCapabilities, ",")
 	}
 	delete(merged, "ATE_INSTALL_CORDON_SYSTEM_INFRA_COMPONENTS")
 	if c.CordonSystemInfraComponents {

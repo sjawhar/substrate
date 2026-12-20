@@ -108,3 +108,55 @@ func setPreviewArg(container *yaml.RNode, arg string) error {
 	args.YNode().Content = append(kept, yaml.NewStringRNode(arg).YNode())
 	return nil
 }
+
+// injectAllowedAddCapabilities gives both validation components the same list.
+func injectAllowedAddCapabilities(manifest []byte, extra []string) ([]byte, error) {
+	const flag = "--allowed-add-capabilities"
+	if !bytes.Contains(manifest, []byte(substrateImagePrefix)) || (len(extra) == 0 && !bytes.Contains(manifest, []byte(flag))) {
+		return manifest, nil
+	}
+	nodes, err := (&kio.ByteReader{Reader: bytes.NewReader(manifest), OmitReaderAnnotations: true}).Read()
+	if err != nil {
+		return nil, fmt.Errorf("while parsing manifest: %w", err)
+	}
+	for _, node := range nodes {
+		for _, path := range containerListPaths {
+			containers, err := node.Pipe(yaml.Lookup(path...))
+			if err != nil {
+				return nil, err
+			}
+			if containers == nil {
+				continue
+			}
+			elements, err := containers.Elements()
+			if err != nil {
+				return nil, err
+			}
+			for _, container := range elements {
+				image, err := container.GetString("image")
+				if err != nil || (image != substrateImagePrefix+"ateapi" && image != substrateImagePrefix+"atelet") {
+					continue
+				}
+				args, err := container.Pipe(yaml.LookupCreate(yaml.SequenceNode, "args"))
+				if err != nil {
+					return nil, err
+				}
+				kept := args.YNode().Content[:0]
+				for _, item := range args.YNode().Content {
+					if !strings.HasPrefix(item.Value, flag+"=") {
+						kept = append(kept, item)
+					}
+				}
+				if len(extra) > 0 {
+					kept = append(kept, yaml.NewStringRNode(flag+"="+strings.Join(extra, ",")).YNode())
+				}
+				args.YNode().Content = kept
+			}
+		}
+	}
+	var out bytes.Buffer
+	if err := (kio.ByteWriter{Writer: &out}).Write(nodes); err != nil {
+		return nil, fmt.Errorf("while writing manifest: %w", err)
+	}
+	return out.Bytes(), nil
+}

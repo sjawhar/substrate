@@ -39,6 +39,7 @@ every setting with its environment variable.
 | `--ateapi-log-level LEVEL` | ate-api-server log level: `debug`, `info`, `warn`, or `error`. Written to the `ate-api-config` ConfigMap on every deploy when set; unset keeps the installed level (`info` on a new install). Changing the level updates the env-hash annotation and rolls `ate-api-server`. `ATE_API_LOG_LEVEL` when the flag is absent |
 | `--otlp-endpoint URL` | Send control plane telemetry to `URL` instead of the cluster default (see [`benchmarking/telemetry/README.md`](../../benchmarking/telemetry/README.md)). `ATE_OTLP_ENDPOINT` when the flag is absent |
 | `--preview GATES` | Preview gates passed as `--preview` to every substrate component: comma-separated gate names, or `ALL` for all. `ATE_PREVIEW` or `config.preview` when the flag is absent. An explicit `--preview=''` turns them all off, even when `ATE_PREVIEW` is set |
+| `--allowed-add-capabilities NAMES` | Additional Linux capabilities actor containers may request, comma-separated and without `CAP_`. Empty by default; applies to every sandbox class. `ATE_ALLOWED_ADD_CAPABILITIES` or `config.allowedAddCapabilities` when the flag is absent. See [operator install](../../docs/guides/operator-install.md#settings) for rollout order |
 | `--context NAME` | Kubeconfig context. `KUBECTL_CONTEXT` when the flag is absent |
 | `--kubeconfig PATH` | Explicit kubeconfig path. `KUBECONFIG` when the flag is absent |
 | `--no-dev-env` | Skip `.ate-dev-env.sh` at the repository root. `NO_DEV_ENV=1` when the flag is absent |

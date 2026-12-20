@@ -267,6 +267,17 @@ tests:
   - contains:
       path: spec.template.spec.initContainers[0].args
       content: --preview=ExternalVolumes
+- it: passes the cluster capability list to atelet
+  template: atelet.yaml
+  documentSelector:
+    path: kind
+    value: DaemonSet
+  set:
+    allowedAddCapabilities: [SYS_ADMIN, NET_ADMIN]
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].args
+      content: --allowed-add-capabilities=SYS_ADMIN,NET_ADMIN
 - it: rolls atelet when the image credential provider config changes
   documentSelector:
     path: kind

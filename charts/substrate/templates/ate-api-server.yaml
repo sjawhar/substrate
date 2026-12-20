@@ -199,6 +199,9 @@ spec:
 {{ toYaml .Values.ateApi.resources | indent 10 }}
         args:
         - {{ printf "--preview=%s" (join "," .Values.preview) | quote }}
+        {{- with .Values.allowedAddCapabilities }}
+        - {{ printf "--allowed-add-capabilities=%s" (join "," .) | quote }}
+        {{- end }}
         - --objectstore-plugin-socket=/run/objectstore-plugin/control.sock
         - --snapshot-location=@env
         - "--grpc-server-cred-bundle=/run/servicedns.podcert.ate.dev/credential-bundle.pem"

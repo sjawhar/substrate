@@ -265,6 +265,10 @@ func (e *Env) ResolveManifestBytes(ctx context.Context, manifest []byte) ([]byte
 	if err != nil {
 		return nil, err
 	}
+	manifest, err = injectAllowedAddCapabilities(manifest, e.Cfg.AllowedAddCapabilities)
+	if err != nil {
+		return nil, err
+	}
 	return resolver.ResolveBytes(ctx, manifest)
 }
 

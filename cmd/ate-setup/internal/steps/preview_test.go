@@ -156,6 +156,50 @@ func TestInjectPreviewArg(t *testing.T) {
 	}
 }
 
+func TestInjectAllowedAddCapabilities(t *testing.T) {
+	out, err := injectAllowedAddCapabilities([]byte(previewTestManifest), []string{"SYS_ADMIN", "NET_ADMIN"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := containerArgs(t, out)
+	want := map[string][]string{
+		"substrate:Deployment/api/sidecar": {"sdsmint"},
+		"substrate:Deployment/api/api":     {"--port=8080", "--preview=Stale", "--allowed-add-capabilities=SYS_ADMIN,NET_ADMIN"},
+		"substrate:Deployment/api/bare":    {"--allowed-add-capabilities=SYS_ADMIN,NET_ADMIN"},
+		"Deployment/api/envoy":             {"-c"},
+		"substrate:Pod/pod/ctl":            nil,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("container args (-want +got):\n%s", diff)
+	}
+}
+
+func TestResolveManifestAllowedAddCapabilities(t *testing.T) {
+	resolver := &recordingResolver{}
+	e := &Env{Cfg: &config.Config{AllowedAddCapabilities: []string{"SYS_ADMIN", "NET_ADMIN"}}, resolver: resolver}
+	out, err := e.ResolveManifestBytes(context.Background(), []byte(previewTestManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := containerArgs(t, out)
+	for _, key := range []string{"substrate:Deployment/api/api", "substrate:Deployment/api/bare"} {
+		if !slices.Contains(got[key], "--allowed-add-capabilities=SYS_ADMIN,NET_ADMIN") {
+			t.Errorf("%s args = %q", key, got[key])
+		}
+	}
+	cleared, err := injectAllowedAddCapabilities(out, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, args := range containerArgs(t, cleared) {
+		for _, arg := range args {
+			if strings.HasPrefix(arg, "--allowed-add-capabilities=") {
+				t.Errorf("%s retained %q after clearing", key, arg)
+			}
+		}
+	}
+}
+
 func TestInjectPreviewArgLeavesOtherManifestsAlone(t *testing.T) {
 	in := []byte("apiVersion: v1\nkind: Pod\nmetadata:   {name: x}\nspec:\n  containers:\n  - {name: c, image: busybox}\n")
 	for _, enabled := range [][]string{{"ALL"}, {}} {

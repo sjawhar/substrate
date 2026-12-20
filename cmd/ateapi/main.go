@@ -105,8 +105,9 @@ var (
 	templateResyncInterval    = pflag.Duration("template-resync-interval", 20*time.Second, fmt.Sprintf("Interval between actor template resyncs. Must be at least %s.", minResyncInterval))
 	templateReconcilerWorkers = pflag.Int("template-reconciler-workers", controlapi.DefaultTemplateReconcilerWorkers, "Number of concurrent workers on the elected leader reconciling actor templates. Must be at least 1.")
 
-	showVersion  = pflag.Bool("version", false, "Print version and exit.")
-	previewFlags = pflag.StringSlice("preview", nil, "Preview gates to enable.")
+	showVersion            = pflag.Bool("version", false, "Print version and exit.")
+	previewFlags           = pflag.StringSlice("preview", nil, "Preview gates to enable.")
+	allowedAddCapabilities = pflag.StringSlice("allowed-add-capabilities", nil, "Additional Linux capabilities actor containers may add, without the CAP_ prefix.")
 )
 
 func main() {
@@ -142,6 +143,9 @@ func main() {
 	previewGates, err := preview.New(*previewFlags...)
 	if err != nil {
 		serverboot.Fatal(ctx, "Invalid --preview", err)
+	}
+	if err := resources.ConfigureAllowedAddCapabilities(*allowedAddCapabilities); err != nil {
+		serverboot.Fatal(ctx, "Invalid --allowed-add-capabilities", err)
 	}
 	if err := pprofCfg.Validate(); err != nil {
 		serverboot.Fatal(ctx, "Invalid pprof configuration", err)

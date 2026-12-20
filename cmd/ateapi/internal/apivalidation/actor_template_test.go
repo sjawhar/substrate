@@ -280,6 +280,27 @@ func TestValidateCreateActorTemplateRequest(t *testing.T) {
 	}
 }
 
+func TestActorTemplateAdditionalCapabilities(t *testing.T) {
+	t.Cleanup(func() {
+		if err := resources.ConfigureAllowedAddCapabilities(nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	req := &ateapi.CreateActorTemplateRequest{ActorTemplate: validActorTemplate(func(tmpl *ateapi.ActorTemplate) {
+		tmpl.Containers[0].SecurityContext = &ateapi.SecurityContext{Capabilities: &ateapi.Capabilities{Add: []string{"SYS_ADMIN"}}}
+	})}
+	gates := preview.NewForTest(t)
+	if errs := ValidateCreateActorTemplateRequest(context.Background(), gates, req); len(errs) != 1 {
+		t.Fatalf("default policy: got %v, want one error", errs)
+	}
+	if err := resources.ConfigureAllowedAddCapabilities([]string{"SYS_ADMIN"}); err != nil {
+		t.Fatal(err)
+	}
+	if errs := ValidateCreateActorTemplateRequest(context.Background(), gates, req); len(errs) != 0 {
+		t.Errorf("configured policy: got %v, want no errors", errs)
+	}
+}
+
 func TestValidateCreateActorTemplateRequest_PreviewRestricted(t *testing.T) {
 	gates := previewForTest(t, "ALL")
 	req := &ateapi.CreateActorTemplateRequest{ActorTemplate: validActorTemplate(func(tmpl *ateapi.ActorTemplate) {

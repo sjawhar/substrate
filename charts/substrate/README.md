@@ -250,6 +250,7 @@ helm template substrate ./charts/substrate --namespace ate-system \
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | preview | list | `[]` | Preview gates for every substrate component, such as the API server, the controller, atelet and the gateways. `[ALL]` enables every gate. `ExternalVolumes` is required for external volume APIs and mounts. |
+| allowedAddCapabilities | list | `[]` | Additional Linux capabilities actor containers may request on every sandbox class. Names omit `CAP_`; `ALL` is rejected. |
 | atenetDataPlane | string | `"envoy"` | Data plane of the router and the egress gateway: `envoy` or `agentgateway`. See "Data plane". |
 | crds.install | bool | `true` | Install the WorkerPool and SandboxConfig CRDs. Helm upgrades them, and an uninstall keeps them, with the WorkerPools and the other custom resources. Set `false` when an admin manages the CRDs outside this chart. |
 | podcertificateController.enabled | bool | `true` | Deploy podcertificate-controller. A cluster has one. Set `false` when the cluster installs it separately. |

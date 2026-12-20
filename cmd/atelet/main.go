@@ -120,9 +120,10 @@ var (
 	localhostRegistryReplacement = pflag.String("localhost-registry-replacement", "", "The replacement registry endpoint for localhost and/or loopback IP addresses, useful for local development. for example kind-registry:5000")
 	imageCacheDir                = pflag.String("image-cache-dir", ateletpath.ImageCacheDir, "Directory for the node-local OCI image layer cache. Must be on the volume shared with the worker pods (the cached layers are their overlay lowerdirs), and on a disk sized for both capacity and IOPS: unpack throughput is gated by the volume's IOPS.")
 
-	showVersion  = pflag.Bool("version", false, "Print version and exit.")
-	logLevelFlag = pflag.String("log-level", "info", "Minimum log level: debug, info, warn, or error.")
-	previewFlags = pflag.StringSlice("preview", nil, "Preview gates to enable.")
+	showVersion            = pflag.Bool("version", false, "Print version and exit.")
+	logLevelFlag           = pflag.String("log-level", "info", "Minimum log level: debug, info, warn, or error.")
+	previewFlags           = pflag.StringSlice("preview", nil, "Preview gates to enable.")
+	allowedAddCapabilities = pflag.StringSlice("allowed-add-capabilities", nil, "Additional Linux capabilities actor containers may add, without the CAP_ prefix.")
 
 	otlpRelaySocket = pflag.String("otlp-relay-socket", nodepath.AteletOTLPSocketPath(), "Unix socket to serve the OTLP relay on, which forwards the node's worker telemetry to OTEL_EXPORTER_OTLP_ENDPOINT so worker pods need no network path to the collector. Empty disables the relay.")
 
@@ -159,6 +160,9 @@ func main() {
 	previewGates, err := preview.New(*previewFlags...)
 	if err != nil {
 		serverboot.Fatal(ctx, "Invalid --preview", err)
+	}
+	if err := resources.ConfigureAllowedAddCapabilities(*allowedAddCapabilities); err != nil {
+		serverboot.Fatal(ctx, "Invalid --allowed-add-capabilities", err)
 	}
 	if err := pprofCfg.Validate(); err != nil {
 		serverboot.Fatal(ctx, "Invalid pprof configuration", err)

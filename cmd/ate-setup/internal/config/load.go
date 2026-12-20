@@ -304,6 +304,7 @@ func buildConfig(root string, env map[string]string, r *Resolved) (*Config, erro
 		APILogLevel:                    r.String("ateapi.logLevel"),
 		BenchmarkActorMemory:           r.String("benchmark.actorMemory"),
 		PreviewGates:                   splitList(r.String("preview")),
+		AllowedAddCapabilities:         splitList(r.String("allowedAddCapabilities")),
 		kubeconfigEnv:                  kubeconfigEnv,
 		shellEnv:                       env,
 		resolved:                       r,
@@ -507,6 +508,10 @@ func validateResolved(cfg *Config, r *Resolved) error {
 	if err := preview.Verify(cfg.PreviewGates...); err != nil {
 		gates, _ := r.Value("preview")
 		return fmt.Errorf("%w (from %s)", err, gates.From.Describe(gates.Setting))
+	}
+	if errs := resources.ValidateExtraAddCapabilities(cfg.AllowedAddCapabilities); len(errs) > 0 {
+		value, _ := r.Value("allowedAddCapabilities")
+		return fmt.Errorf("%w (from %s)", errs.ToAggregate(), value.From.Describe(value.Setting))
 	}
 	// Parsed here so a malformed provider is rejected with the rest of the
 	// configuration rather than part-way through a deploy. Whether one is

@@ -44,6 +44,8 @@ func ValidateMintActorCertificateRequest(ctx context.Context, req *ateletpb.Mint
 	return Validate_MintActorCertificateRequest(ctx, operation.Operation{Type: operation.Create}, nil, req, nil)
 }
 
+type existingWorkloadKey struct{}
+
 // ValidateRunRequest runs the generated validation for req.
 func ValidateRunRequest(ctx context.Context, req *ateletpb.RunRequest) field.ErrorList {
 	return Validate_RunRequest(ctx, operation.Operation{Type: operation.Create}, nil, req, nil)
@@ -51,11 +53,13 @@ func ValidateRunRequest(ctx context.Context, req *ateletpb.RunRequest) field.Err
 
 // ValidateTerminateRequest runs the generated validation for req.
 func ValidateTerminateRequest(ctx context.Context, req *ateletpb.TerminateRequest) field.ErrorList {
+	ctx = context.WithValue(ctx, existingWorkloadKey{}, true)
 	return Validate_TerminateRequest(ctx, operation.Operation{Type: operation.Create}, nil, req, nil)
 }
 
 // ValidateCheckpointRequest runs the generated validation for req.
 func ValidateCheckpointRequest(ctx context.Context, req *ateletpb.CheckpointRequest) field.ErrorList {
+	ctx = context.WithValue(ctx, existingWorkloadKey{}, true)
 	return Validate_CheckpointRequest(ctx, operation.Operation{Type: operation.Create}, nil, req, nil)
 }
 

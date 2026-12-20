@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"go.ate.dev/substrate/internal/proto/ateletpb"
+	"go.ate.dev/substrate/internal/resources"
 	"google.golang.org/protobuf/proto"
 	"k8s.io/apimachinery/pkg/api/operation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -35,6 +36,27 @@ var createOp = operation.Operation{Type: operation.Create}
 func assertValidateErr(t *testing.T, got field.ErrorList, want field.ErrorList) {
 	t.Helper()
 	field.ErrorMatcher{}.ByType().ByField().ByOrigin().Test(t, want, got)
+}
+
+func TestAdditionalCapabilities(t *testing.T) {
+	t.Cleanup(func() {
+		if err := resources.ConfigureAllowedAddCapabilities(nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	spec := &ateletpb.Capabilities{Add: []string{"SYS_ADMIN", "NET_ADMIN", "NET_RAW", "MKNOD"}}
+	check := func() field.ErrorList {
+		return Validate_Capabilities(context.Background(), createOp, field.NewPath("capabilities"), spec, nil)
+	}
+	if errs := check(); len(errs) != 4 {
+		t.Fatalf("default policy: got %v, want four errors", errs)
+	}
+	if err := resources.ConfigureAllowedAddCapabilities(spec.Add); err != nil {
+		t.Fatal(err)
+	}
+	if errs := check(); len(errs) != 0 {
+		t.Errorf("configured policy: got %v, want no errors", errs)
+	}
 }
 
 // compatWithAttributes returns a valid v1 compatibility identity carrying n
@@ -492,6 +514,17 @@ func TestValidateCheckpointRequest(t *testing.T) {
 			r.Spec = &ateletpb.WorkloadSpec{Containers: []*ateletpb.Container{{Name: "_sandbox", Image: testDigestImage}}}
 		}),
 		want: field.ErrorList{field.Invalid(field.NewPath("spec", "containers").Index(0).Child("name"), nil, "").WithOrigin("format=k8s-short-name")},
+	}, {
+		name: "checkpoint accepts a capability removed from the allowlist",
+		obj: valid(func(r *ateletpb.CheckpointRequest) {
+			r.Spec = &ateletpb.WorkloadSpec{Containers: []*ateletpb.Container{{Name: "app", Image: testDigestImage, SecurityContext: &ateletpb.SecurityContext{Capabilities: &ateletpb.Capabilities{Add: []string{"SYS_ADMIN"}}}}}}
+		}),
+	}, {
+		name: "checkpoint still rejects ALL",
+		obj: valid(func(r *ateletpb.CheckpointRequest) {
+			r.Spec = &ateletpb.WorkloadSpec{Containers: []*ateletpb.Container{{Name: "app", Image: testDigestImage, SecurityContext: &ateletpb.SecurityContext{Capabilities: &ateletpb.Capabilities{Add: []string{"ALL"}}}}}}
+		}),
+		want: field.ErrorList{field.Invalid(field.NewPath("spec", "containers").Index(0).Child("security_context", "capabilities", "add").Index(0), nil, "")},
 	}, {
 		name: "missing snapshot",
 		obj:  valid(func(r *ateletpb.CheckpointRequest) { r.Snapshot = nil }),
@@ -974,6 +1007,17 @@ func TestValidateTerminateRequest(t *testing.T) {
 			r.Spec = &ateletpb.WorkloadSpec{Containers: []*ateletpb.Container{{Name: "_sandbox", Image: testDigestImage}}}
 		}),
 		want: field.ErrorList{field.Invalid(field.NewPath("spec", "containers").Index(0).Child("name"), nil, "").WithOrigin("format=k8s-short-name")},
+	}, {
+		name: "terminate accepts a capability removed from the allowlist",
+		obj: valid(func(r *ateletpb.TerminateRequest) {
+			r.Spec = &ateletpb.WorkloadSpec{Containers: []*ateletpb.Container{{Name: "app", Image: testDigestImage, SecurityContext: &ateletpb.SecurityContext{Capabilities: &ateletpb.Capabilities{Add: []string{"SYS_ADMIN"}}}}}}
+		}),
+	}, {
+		name: "terminate still rejects ALL",
+		obj: valid(func(r *ateletpb.TerminateRequest) {
+			r.Spec = &ateletpb.WorkloadSpec{Containers: []*ateletpb.Container{{Name: "app", Image: testDigestImage, SecurityContext: &ateletpb.SecurityContext{Capabilities: &ateletpb.Capabilities{Add: []string{"ALL"}}}}}}
+		}),
+		want: field.ErrorList{field.Invalid(field.NewPath("spec", "containers").Index(0).Child("security_context", "capabilities", "add").Index(0), nil, "")},
 	}, {
 		name: "unset template identity is allowed",
 		obj: valid(func(r *ateletpb.TerminateRequest) {

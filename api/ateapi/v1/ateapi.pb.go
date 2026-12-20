@@ -4495,9 +4495,10 @@ func (x *SecurityContext) GetSupplementalGroups() []int32 {
 // removes the whole default set.
 type Capabilities struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// add lists capabilities to grant on top of the default set. Only
+	// add lists capabilities to grant on top of the default set. By default,
 	// AUDIT_WRITE, CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, NET_BIND_SERVICE,
-	// SETFCAP, SETGID, SETPCAP, SETUID and SYS_CHROOT are accepted.
+	// SETFCAP, SETGID, SETPCAP, SETUID and SYS_CHROOT are accepted. The operator
+	// can allow additional capabilities for all sandbox classes. ALL is rejected.
 	//
 	// +k8s:optional
 	// +k8s:maxItems=64

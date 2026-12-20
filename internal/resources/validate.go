@@ -466,11 +466,39 @@ var linuxCapabilities = sets.New(
 	"CHECKPOINT_RESTORE",
 )
 
-// AllowedAddCapabilities are the capabilities a container may add.
-var AllowedAddCapabilities = sets.New(
+var defaultAllowedAddCapabilities = sets.New(
 	"AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL",
 	"NET_BIND_SERVICE", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT",
 )
+
+// AllowedAddCapabilities are the capabilities a container may add.
+var AllowedAddCapabilities = defaultAllowedAddCapabilities.Clone()
+
+// ConfigureAllowedAddCapabilities extends the default list at process startup.
+func ConfigureAllowedAddCapabilities(extra []string) error {
+	errs := ValidateExtraAddCapabilities(extra)
+	if len(errs) > 0 {
+		return errs.ToAggregate()
+	}
+	AllowedAddCapabilities = defaultAllowedAddCapabilities.Union(sets.New(extra...))
+	return nil
+}
+
+// ValidateExtraAddCapabilities checks the operator's additional capabilities.
+func ValidateExtraAddCapabilities(extra []string) field.ErrorList {
+	return ValidateKnownAddCapabilities(field.NewPath("allowed-add-capabilities"), extra)
+}
+
+// ValidateKnownAddCapabilities accepts Linux capability names other than ALL.
+func ValidateKnownAddCapabilities(path *field.Path, extra []string) field.ErrorList {
+	errs := ValidateDropCapabilities(path, extra)
+	for i, c := range extra {
+		if c == "ALL" {
+			errs = append(errs, field.Invalid(path.Index(i), c, "'ALL' is not accepted"))
+		}
+	}
+	return errs
+}
 
 // ValidateAddCapabilities accepts only AllowedAddCapabilities.
 func ValidateAddCapabilities(fldPath *field.Path, caps []string) field.ErrorList {

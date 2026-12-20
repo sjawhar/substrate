@@ -582,6 +582,53 @@ func TestValidateCapabilities(t *testing.T) {
 	}
 }
 
+func TestConfigureAllowedAddCapabilities(t *testing.T) {
+	t.Cleanup(func() {
+		if err := ConfigureAllowedAddCapabilities(nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	path := field.NewPath("caps")
+	for _, tc := range []struct {
+		name   string
+		extra  []string
+		caps   []string
+		errors int
+	}{
+		{name: "empty retains default refusals", caps: []string{"SYS_ADMIN", "NET_ADMIN", "NET_RAW", "MKNOD"}, errors: 4},
+		{name: "one extra permits only that name", extra: []string{"SYS_ADMIN"}, caps: []string{"SYS_ADMIN", "NET_ADMIN", "MKNOD"}, errors: 2},
+		{name: "four extras", extra: []string{"SYS_ADMIN", "NET_ADMIN", "NET_RAW", "MKNOD"}, caps: []string{"SYS_ADMIN", "NET_ADMIN", "NET_RAW", "MKNOD", "SYS_PTRACE"}, errors: 1},
+		{name: "all remains forbidden", extra: []string{"SYS_ADMIN"}, caps: []string{"ALL"}, errors: 1},
+		{name: "malformed remains forbidden", extra: []string{"SYS_ADMIN"}, caps: []string{"CAP_SYS_ADMIN", "sys_admin", "NET_ADIMN"}, errors: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := ConfigureAllowedAddCapabilities(tc.extra); err != nil {
+				t.Fatal(err)
+			}
+			if errs := ValidateAddCapabilities(path, tc.caps); len(errs) != tc.errors {
+				t.Errorf("ValidateAddCapabilities(%q) = %v, want %d errors", tc.caps, errs, tc.errors)
+			}
+		})
+	}
+	if err := ConfigureAllowedAddCapabilities([]string{"SYS_ADMIN", "NET_ADMIN", "NET_RAW", "MKNOD"}); err != nil {
+		t.Fatal(err)
+	}
+	allowed := sets.New("AUDIT_WRITE", "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL",
+		"NET_BIND_SERVICE", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT",
+		"SYS_ADMIN", "NET_ADMIN", "NET_RAW", "MKNOD")
+	for _, name := range sets.List(linuxCapabilities) {
+		errs := ValidateAddCapabilities(path, []string{name})
+		if (len(errs) == 0) != allowed.Has(name) {
+			t.Errorf("capability %s: errors %v, allowed = %v", name, errs, allowed.Has(name))
+		}
+	}
+	for _, extra := range []string{"ALL", "CAP_SYS_ADMIN", "sys_admin", "NET_ADIMN"} {
+		if err := ConfigureAllowedAddCapabilities([]string{extra}); err == nil {
+			t.Errorf("ConfigureAllowedAddCapabilities(%q) succeeded, want error", extra)
+		}
+	}
+}
+
 func TestValidateNestedMountPaths(t *testing.T) {
 	path := field.NewPath("volume_mounts")
 	tests := []struct {

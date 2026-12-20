@@ -264,6 +264,9 @@ spec:
         imagePullPolicy: {{ include "substrate.imagePullPolicy" $ }}
         args:
         - {{ printf "--preview=%s" (join "," .Values.preview) | quote }}
+        {{- with .Values.allowedAddCapabilities }}
+        - {{ printf "--allowed-add-capabilities=%s" (join "," .) | quote }}
+        {{- end }}
         - --objectstore-plugin-socket=/run/objectstore-plugin/node.sock
 {{- if $credentialProviderConfig }}
         - --image-credential-provider-config=/run/image-credential-provider/config.yaml

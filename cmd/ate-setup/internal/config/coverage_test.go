@@ -122,6 +122,8 @@ func valueFor(key string) string {
 		return "none"
 	case "preview":
 		return "ALL"
+	case "allowedAddCapabilities":
+		return "SYS_ADMIN"
 	}
 	return "set"
 }

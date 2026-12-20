@@ -299,6 +299,17 @@ The `ateapi.authz.*` settings are described in
 [authorization.md](authorization.md), and `ateapi.expectedJWTIssuer` in
 [authentication.md](authentication.md#configuring-jwt-providers).
 
+`allowedAddCapabilities` is a comma-separated list of additional Linux
+capabilities that actor containers may request, without `CAP_` prefixes. The
+default is empty. It applies to all sandbox classes and all tenants; choose
+values with their security implications in mind. `ALL` is not allowed.
+When adding capabilities, deploy atelet first with `ate-setup deploy atelet`
+and wait for its rollout, then deploy the API server with `ate-setup deploy
+apiserver`, passing the same setting to both commands. When removing them,
+deploy the API server first, then atelet. Actors whose templates request a
+removed capability cannot start or resume until it is allowed again; already
+running actors retain it until they stop.
+
 Settings for the demos, benchmarks, and e2e tests are listed with them: the
 [counter](../../demos/counter/README.md#settings) and
 [claude-code-multiplex](../../demos/claude-code-multiplex/README.md#settings)
@@ -309,6 +320,7 @@ demos, the [benchmarks](benchmarking.md#settings), and the
 |----------------------------------------------|-------------------------------------------------|----------------------------------------------------|-----------------------|------------------------------------------|
 | `actorJWT.algorithm`                         | `ACTOR_JWT_ALGORITHM`                           | `--actor-jwt-algorithm`                            | `ES256`               | (global)                                 |
 | `actorJWT.issuer`                            | `ACTOR_JWT_ISSUER`                              | `--actor-jwt-issuer`                               | —                     | (global)                                 |
+| `allowedAddCapabilities`                     | `ATE_ALLOWED_ADD_CAPABILITIES`                  | `--allowed-add-capabilities`                       | —                     | (global)                                 |
 | `ateapi.authz.bootstrapOwners`               | `ATE_API_AUTHZ_BOOTSTRAP_OWNERS`                | `--ateapi-authz-bootstrap-owners`                  | `system:serviceaccount:<namespace>:ate-client` | (global)                                 |
 | `ateapi.authz.egressGatewayExtraSPIFFEIDs`   | `ATE_EGRESS_GATEWAY_EXTRA_SPIFFE_IDS`           | `--egress-gateway-extra-spiffe-ids`                | —                     | (global)                                 |
 | `ateapi.defaultEgressGatewayAddress`         | `ATE_DEFAULT_EGRESS_GATEWAY_ADDRESS`            | `--default-egress-gateway-address`                 | `atenet-egress.ate-system.svc:443` | (global)                                 |
