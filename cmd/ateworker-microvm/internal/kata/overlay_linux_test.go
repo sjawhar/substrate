@@ -81,14 +81,28 @@ func TestUpperWorkDirsAreSiblings(t *testing.T) {
 }
 
 func TestVirtiofsdArgs(t *testing.T) {
-	args := virtiofsdArgs(VirtiofsdOptions{
+	opts := VirtiofsdOptions{
 		SocketPath: "/run/vm/virtiofsd.sock",
 		SharedDir:  "/run/kata-containers/shared/sandboxes/uid/shared",
-	})
-	if !slices.Contains(args, "--cache=auto") {
-		t.Errorf("args %v do not contain --cache=auto", args)
 	}
-	for _, required := range []string{"--sandbox=namespace", "--seccomp=kill", "--inode-file-handles=never", "--modcaps=-mknod"} {
+	for _, tc := range []struct {
+		name      string
+		cacheAuto bool
+		want      string
+		notWant   string
+	}{
+		{name: "cold boot", want: "--cache=never", notWant: "--cache=auto"},
+		{name: "guest booted under auto", cacheAuto: true, want: "--cache=auto", notWant: "--cache=never"},
+	} {
+		o := opts
+		o.CacheAuto = tc.cacheAuto
+		args := virtiofsdArgs(o)
+		if !slices.Contains(args, tc.want) || slices.Contains(args, tc.notWant) {
+			t.Errorf("%s: args %v, want %s and not %s", tc.name, args, tc.want, tc.notWant)
+		}
+	}
+	args := virtiofsdArgs(opts)
+	for _, required := range []string{"--sandbox=namespace", "--seccomp=kill", "--inode-file-handles=never", "--allow-mmap", "--modcaps=-mknod"} {
 		if !slices.Contains(args, required) {
 			t.Errorf("args %v do not contain %s", args, required)
 		}

@@ -120,10 +120,26 @@ type VirtiofsdOptions struct {
 	Log        io.Writer
 	// SysProcAttr, when set, is applied to the virtiofsd process.
 	SysProcAttr *syscall.SysProcAttr
+	// CacheAuto serves the share with --cache=auto instead of --cache=never,
+	// for a guest restored from a snapshot taken before the switch. That
+	// guest's FUSE connection was set up without DIRECT_IO_ALLOW_MMAP, so
+	// under never, which opens files for direct I/O, its MAP_SHARED mmaps of
+	// them would fail with ENODEV.
+	CacheAuto bool
 }
 
 // virtiofsdArgs builds the virtiofsd command line for o.
 func virtiofsdArgs(o VirtiofsdOptions) []string {
+	// Under never the guest caches no dentries, attributes or file data. It
+	// drops a dentry, and its inode, once nothing uses it, and the FORGET
+	// that follows makes virtiofsd close the inode's O_PATH fd. Under auto
+	// the guest keeps every dentry it has looked up until it runs short of
+	// memory, so virtiofsd's fds and memory, and the find-paths work of each
+	// snapshot and restore, grow with every file the actor has touched.
+	cache := "--cache=never"
+	if o.CacheAuto {
+		cache = "--cache=auto"
+	}
 	return []string{
 		"--socket-path=" + o.SocketPath,
 		"--shared-dir=" + o.SharedDir,
@@ -136,7 +152,12 @@ func virtiofsdArgs(o VirtiofsdOptions) []string {
 		// anyway: the shared directory is on the worker's overlayfs rootfs,
 		// which cannot produce decodable file handles.
 		"--inode-file-handles=never",
-		"--cache=auto",
+		cache,
+		// Lets the guest MAP_SHARED files that never opens for direct I/O.
+		// virtiofsd asks for exclusive use of the directory, which holds:
+		// the share belongs to this actor, and atelet replaces its
+		// system-info files rather than writing into them.
+		"--allow-mmap",
 		// No thread pool: the queue thread serves each request under the vring
 		// lock, so a snapshot's GET_VRING_BASE waits for the request in flight.
 		"--thread-pool-size=0",

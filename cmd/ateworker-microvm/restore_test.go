@@ -759,3 +759,33 @@ func TestRestoreMemoryFidelityRequiresKernelAndImage(t *testing.T) {
 		})
 	}
 }
+
+// A guest keeps the cache mode it booted with across suspends: a snapshot from
+// before --cache=never (no marker) restores under auto, and that actor's next
+// snapshot carries no marker either.
+func TestVirtiofsdCacheNeverFileFollowsLineage(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		ra            *runningActor
+		write         bool
+		wantCacheAuto bool
+	}{
+		{name: "snapshot from before the marker", write: false, wantCacheAuto: true},
+		{name: "cold-booted actor", ra: &runningActor{}, write: true, wantCacheAuto: false},
+		{name: "no running actor", write: true, wantCacheAuto: false},
+		{name: "actor restored under auto", ra: &runningActor{virtiofsdCacheAuto: true}, write: true, wantCacheAuto: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.write {
+				if err := writeVirtiofsdCacheNever(dir, tc.ra); err != nil {
+					t.Fatalf("writeVirtiofsdCacheNever: %v", err)
+				}
+			}
+			got, err := snapshotVirtiofsdCacheAuto(dir)
+			if err != nil || got != tc.wantCacheAuto {
+				t.Errorf("snapshotVirtiofsdCacheAuto = %v, %v; want %v", got, err, tc.wantCacheAuto)
+			}
+		})
+	}
+}

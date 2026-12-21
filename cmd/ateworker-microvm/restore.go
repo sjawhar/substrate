@@ -272,6 +272,10 @@ func (s *AteWorkerService) restoreMemoryFidelity(ctx context.Context, p actorBoo
 			srcID = v
 		}
 	}
+	cacheAuto, err := snapshotVirtiofsdCacheAuto(restoreDir)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(kata.VMDir(actorUID), 0o700); err != nil {
 		return fmt.Errorf("while creating VM dir: %w", err)
 	}
@@ -323,7 +327,7 @@ func (s *AteWorkerService) restoreMemoryFidelity(ctx context.Context, p actorBoo
 		return err
 	}
 	defer leaf.Close()
-	vfsdProc, err := s.stageMergedRootfs(ctx, rr, actorUID, p.actorDirs, ctrs, containers, leaf.SysProcAttr())
+	vfsdProc, err := s.stageMergedRootfs(ctx, rr, actorUID, p.actorDirs, ctrs, containers, leaf.SysProcAttr(), cacheAuto)
 	if err != nil {
 		return err
 	}
@@ -514,6 +518,7 @@ func (s *AteWorkerService) restoreMemoryFidelity(ctx context.Context, p actorBoo
 		apiSocket: apiSocket, memoryBytes: p.size.MemoryBytes, baseID: srcID, restoreSourceDir: restoreDir,
 		preserveRestoreSource:   preserveRestoreDir,
 		snapshotIsSelfContained: memMode == ch.MemRestoreEager,
+		virtiofsdCacheAuto:      cacheAuto,
 		// Signaling an id the agent does not know fails the whole graceful
 		// shutdown with InvalidContainerId, so these must be what the guest runs.
 		workloadIDs: workloadIDs(ctrs),
@@ -779,4 +784,17 @@ func rewriteSnapshotPaths(snapshotDir, id, kernel, image string) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), cfgPath)
+}
+
+// snapshotVirtiofsdCacheAuto reports whether the snapshot in dir predates
+// virtiofsdCacheNeverFile, so its guest must keep --cache=auto.
+func snapshotVirtiofsdCacheAuto(dir string) (bool, error) {
+	_, err := os.Stat(filepath.Join(dir, virtiofsdCacheNeverFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("while checking %s: %w", virtiofsdCacheNeverFile, err)
+	}
+	return false, nil
 }

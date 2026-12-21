@@ -99,6 +99,11 @@ type runningActor struct {
 	// there is no delta to overlay onto restoreSourceDir.
 	snapshotIsSelfContained bool
 
+	// virtiofsdCacheAuto is set when this actor was restored from a snapshot
+	// without virtiofsdCacheNeverFile: its guest booted before the share moved
+	// to --cache=never, so it keeps --cache=auto until it next cold-boots.
+	virtiofsdCacheAuto bool
+
 	// guestAgent is the kata-agent ttrpc connection retained past boot. Three
 	// things share it: the stdout/stderr forwarding goroutines (they pump the
 	// container's output via ReadStdout/ReadStderr on this connection for the
@@ -131,6 +136,11 @@ type runningActor struct {
 // the guest expects. (The config.json socket id is the WRONG source — it equals the
 // current id, not the frozen golden id, for any restored-then-checkpointed actor.)
 const baseIDFile = "base-id"
+
+// virtiofsdCacheNeverFile is a snapshot file present when the guest booted
+// under --cache=never. A restore of a snapshot without it serves the share with
+// --cache=auto (see kata.VirtiofsdOptions.CacheAuto).
+const virtiofsdCacheNeverFile = "virtiofsd-cache-never"
 
 // Asset names in RunWorkloadRequest.runtime_asset_paths (set by atelet's
 // fetchRuntimeAssets, keyed by the ActorTemplate runtime asset names).
@@ -511,7 +521,7 @@ func (s *AteWorkerService) coldBootActor(ctx context.Context, p actorBootParams)
 		return err
 	}
 	defer leaf.Close()
-	vfsdProc, err := s.stageMergedRootfs(ctx, rr, actorUID, p.actorDirs, ctrs, containers, leaf.SysProcAttr())
+	vfsdProc, err := s.stageMergedRootfs(ctx, rr, actorUID, p.actorDirs, ctrs, containers, leaf.SysProcAttr(), false)
 	if err != nil {
 		return err
 	}
@@ -693,11 +703,12 @@ func (s *AteWorkerService) buildActorContainers(actorUID string, actorDirs *atew
 // find-paths location (SharedDir(id)/<cid>/rootfs), stages durable-dir volumes,
 // CSI volumes, and system-info volumes (if any) under SharedDir(id)/durable,
 // SharedDir(id)/csi, and SharedDir(id)/system-info,
-// then starts the ONE virtiofsd that serves them all. Must run AFTER CleanupSandboxState (which
+// then starts the ONE virtiofsd that serves them all, with --cache=auto when
+// cacheAuto is set (see kata.VirtiofsdOptions.CacheAuto). Must run AFTER CleanupSandboxState (which
 // wipes SharedDir) and stageRootfsUpper (which owns the upper contents). The returned virtiofsd cmd outlives this call (CH
 // demand-pages from it); the caller owns it (tracked on runningActor, killed
 // in teardownActor).
-func (s *AteWorkerService) stageMergedRootfs(ctx context.Context, rr resolvedRuntime, id string, actorDirs *ateworkerpb.ActorDirs, ctrs []actorContainer, containers []*ateworkerpb.Container, procAttr *syscall.SysProcAttr) (*child.Process, error) {
+func (s *AteWorkerService) stageMergedRootfs(ctx context.Context, rr resolvedRuntime, id string, actorDirs *ateworkerpb.ActorDirs, ctrs []actorContainer, containers []*ateworkerpb.Container, procAttr *syscall.SysProcAttr, cacheAuto bool) (*child.Process, error) {
 	upperBase := rootfsUpperDir(actorDirs)
 	for _, c := range ctrs {
 		if err := kata.StageMergedRootfs(ctx, c.bundleRootfs, upperBase, c.name, id, c.id); err != nil {
@@ -732,6 +743,7 @@ func (s *AteWorkerService) stageMergedRootfs(ctx context.Context, rr resolvedRun
 		SharedDir:   kata.SharedDir(id),
 		Log:         vfsdLog,
 		SysProcAttr: procAttr,
+		CacheAuto:   cacheAuto,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("while starting virtiofsd: %w", err)

@@ -339,6 +339,9 @@ func (s *AteWorkerService) snapshotVMState(ctx context.Context, client *ch.Clien
 	if err := os.WriteFile(filepath.Join(checkpointDir, baseIDFile), []byte(baseID), 0o600); err != nil {
 		return 0, nil, fmt.Errorf("while writing %s: %w", baseIDFile, err)
 	}
+	if err := writeVirtiofsdCacheNever(checkpointDir, ra); err != nil {
+		return 0, nil, err
+	}
 
 	slog.InfoContext(ctx, "Snapshotting guest", slog.String("id", actorUID), slog.String("dir", checkpointDir))
 	tSnapshot := time.Now()
@@ -379,6 +382,18 @@ func (s *AteWorkerService) snapshotVMState(ctx context.Context, client *ch.Clien
 	// The RO lower never ships (reconstructed from the OCI image at restore).
 	// The disk-backed upper ships as its own tar from CheckpointWorkload; a
 	return dSnapshot, release, nil
+}
+
+// writeVirtiofsdCacheNever writes virtiofsdCacheNeverFile into checkpointDir
+// unless ra's guest still runs with --cache=auto.
+func writeVirtiofsdCacheNever(checkpointDir string, ra *runningActor) error {
+	if ra != nil && ra.virtiofsdCacheAuto {
+		return nil
+	}
+	if err := os.WriteFile(filepath.Join(checkpointDir, virtiofsdCacheNeverFile), []byte("never\n"), 0o600); err != nil {
+		return fmt.Errorf("while writing %s: %w", virtiofsdCacheNeverFile, err)
+	}
+	return nil
 }
 
 // snapshotWriteHeadroom is how far the actor's cgroup may grow past the paused

@@ -63,3 +63,7 @@ How `VOLUMES` and `ROOTFS` state is stored differs by class:
 
 - **gVisor (`gvisor`):** `durableDir` volumes and container rootfs overlays live inside the Sentry's internal filesystems. `runsc` saves them as filesystem checkpoint bundles in the snapshot's `fs/` and `rootfs/` directories. A `VOLUMES` or `ROOTFS` restore uses the worker's default `runsc`, which may be a different version from the one that wrote the bundles. See the [Version Skew Policy](version-skew-policy.md#sandboxconfig).
 - **MicroVM (`microvm`):** Container rootfs upper layers and `durableDir` volumes live on the host filesystem and are shared into the guest over `virtio-fs`. `ateworker-microvm` archives them as tar files, one per volume and one per container. The format does not depend on the guest kernel or Cloud Hypervisor version.
+
+## File Caching on the MicroVM Share
+
+The microVM guest caches no file names, attributes or file data from its `virtio-fs` share (`virtiofsd --cache=never --allow-mmap`). It drops each file it no longer uses, so `virtiofsd` holds an `O_PATH` descriptor only for the files the guest is using, and a `MEMORY` snapshot and restore re-find only those. Every lookup and read goes to the host. An actor restored from a snapshot taken by a worker that cached (`--cache=auto`) keeps caching until it cold-boots, because its guest set up the share without shared `mmap` support for uncached files.
