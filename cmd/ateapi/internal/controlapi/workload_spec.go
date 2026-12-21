@@ -37,7 +37,9 @@ func toAteletResources(r *ateapi.ResourceRequirements) *ateletpb.ResourceRequire
 // workloadSpecFromActorTemplate builds a WorkloadSpec from the template;
 // container env is copied verbatim.
 func workloadSpecFromActorTemplate(actorTemplate *ateapi.ActorTemplate, volumes []actorVolume, volumePublishContexts map[string]map[string]string) (*ateletpb.WorkloadSpec, error) {
-	workloadSpec := &ateletpb.WorkloadSpec{}
+	workloadSpec := &ateletpb.WorkloadSpec{
+		UserNamespace: actorTemplate.HostUsers != nil && !*actorTemplate.HostUsers,
+	}
 
 	// Convert volumes to atelet's representation.  ActorTemplate validation has
 	// already ensured that only one source is set.
@@ -113,6 +115,7 @@ func workloadSpecFromActorTemplate(actorTemplate *ateapi.ActorTemplate, volumes 
 			WakeupProbe:     toAteletWakeupProbe(ctr.GetWakeupProbe()),
 			SecurityContext: toAteletSecurityContext(ctr.GetSecurityContext()),
 			Resources:       ctrResources,
+			Devices:         ctr.GetDevices(),
 		}
 		for _, env := range ctr.GetEnv() {
 			ateletCtr.Env = append(ateletCtr.Env, &ateletpb.EnvVar{
@@ -230,6 +233,7 @@ func toAteletSecurityContext(in *ateapi.SecurityContext) *ateletpb.SecurityConte
 		RunAsUser:          in.RunAsUser,
 		RunAsGroup:         in.RunAsGroup,
 		SupplementalGroups: in.GetSupplementalGroups(),
+		ProcMount:          ateletpb.ProcMountType(in.GetProcMount()),
 	}
 	if caps := in.GetCapabilities(); len(caps.GetAdd()) > 0 || len(caps.GetDrop()) > 0 {
 		out.Capabilities = &ateletpb.Capabilities{

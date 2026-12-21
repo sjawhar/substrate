@@ -1709,6 +1709,29 @@ message ActorTemplate {
   EgressPolicyTemplate golden_egress_policy = 9
       [ (field).preview_gate.name = "GoldenEgressPolicy" ];
 
+  // host_users selects whether the actor's containers use the user namespace
+  // of the actor's sandbox kernel, like the Kubernetes Pod field `hostUsers`.
+  // Unset means `true`.
+  //
+  // With `false`, a container may set `proc_mount` to
+  // `PROC_MOUNT_TYPE_UNMASKED`, and each container gets a read-only
+  // `/sys/fs/cgroup`, so tools such as rootless Docker run inside the actor.
+  //
+  // On microVM, the actor's containers share one new user namespace whose
+  // user and group IDs 0 to 4294836223 map to the guest kernel's IDs from
+  // 65536 up. Root in a container then holds its capabilities over the
+  // container's own namespaces only, not over guest kernel settings such as
+  // `core_pattern`. The files of the containers and their volumes keep the
+  // owners they have outside it, and the range covers the subordinate IDs
+  // that rootless tools read from `/etc/subuid` and `/etc/subgid`. On gVisor,
+  // the Sentry is the actor's own kernel and has no such settings, and the
+  // containers keep its IDs.
+  //
+  // +k8s:ifDisabled(UserNamespaces)=+k8s:forbidden
+  // +k8s:optional
+  optional bool host_users = 10
+      [ (field).preview_gate.name = "UserNamespaces" ];
+
   // +k8s:optional
   ActorTemplateStatus status = 7;
 }
@@ -1892,6 +1915,19 @@ message Container {
   //
   // +k8s:optional
   ResourceRequirements resources = 9;
+
+  // devices lists devices of the actor's sandbox kernel to create in the
+  // container: `/dev/fuse` and `/dev/net/tun`. They are devices of the guest
+  // kernel on microVM and of the Sentry on gVisor, not of the node, so they
+  // give the container no access outside its actor.
+  //
+  // +k8s:ifDisabled(ContainerDevices)=+k8s:forbidden
+  // +k8s:optional
+  // +k8s:maxItems=16
+  // +k8s:listType=set
+  // +k8s:customValidation # one of resources.AllowedDevices
+  repeated string devices = 10
+      [ (field).preview_gate.name = "ContainerDevices" ];
 }
 
 // SecurityContext holds security settings for a container's process,
@@ -1932,6 +1968,34 @@ message SecurityContext {
   // +k8s:listType=set
   // +k8s:eachVal=+k8s:minimum=0
   repeated int32 supplemental_groups = 4;
+
+  // proc_mount selects how much of `/proc` and `/sys` the runtime masks, like
+  // the Kubernetes `procMount` field. Unset means `PROC_MOUNT_TYPE_DEFAULT`.
+  // `PROC_MOUNT_TYPE_UNMASKED` requires the template's `host_users` to be
+  // `false`.
+  //
+  // +k8s:ifDisabled(UserNamespaces)=+k8s:forbidden
+  // +k8s:optional
+  // +k8s:maximum=2 # keep this in sync with the ProcMountType enum
+  ProcMountType proc_mount = 5
+      [ (field).preview_gate.name = "UserNamespaces" ];
+}
+
+// ProcMountType selects which paths of a container's `/proc` and `/sys` the
+// runtime masks or makes read-only.
+enum ProcMountType {
+  // Not set. Means `PROC_MOUNT_TYPE_DEFAULT`.
+  PROC_MOUNT_TYPE_UNSPECIFIED = 0;
+
+  // The runtime masks paths such as `/proc/kcore` and makes others, such as
+  // `/proc/sys`, read-only.
+  PROC_MOUNT_TYPE_DEFAULT = 1;
+
+  // The runtime masks no path and makes no path read-only, so the container
+  // can mount a new `/proc` and `/sys` for nested containers. Allowed only in
+  // a user namespace, where the kernel itself keeps the container from the
+  // sandbox kernel's settings.
+  PROC_MOUNT_TYPE_UNMASKED = 2;
 }
 
 // Capabilities adjusts a container's Linux capabilities relative to the

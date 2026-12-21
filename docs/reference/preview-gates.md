@@ -60,6 +60,14 @@ Retires actor directories and superseded local snapshots into per-mount `.trash`
 - Version: introduced in v1.2 (off by default).
 - Docs: [Observability](../guides/observability.md)
 
+### `ContainerDevices`
+
+Lets an `ActorTemplate` container ask for the `/dev/fuse` and `/dev/net/tun` devices of its actor's sandbox kernel (`devices`).
+
+- Enable: `--preview=ContainerDevices` on the server and client opt-in (`kubectl ate --preview` or `Ate-Preview-Allowed: true`).
+- Version: introduced in v1.2 (off by default).
+- Docs: [Container Devices](api-guide.md#container-devices-devices)
+
 ### `EgressClientCertificates`
 
 Enables HTTPS upstream client certificates and certificate-bound actor JWTs (`tls_effects`, `MintActorCertificate`, and `client_certificate_sha256` on `MintActorJwt`).
@@ -99,5 +107,13 @@ Lets each `ActorTemplate` store actor snapshots under its own object-storage URI
 - Enable: `--preview=PerTemplateSnapshotLocation` on the server and client opt-in (`kubectl ate --preview` or `Ate-Preview-Allowed: true`).
 - Version: introduced in v1.0 (off by default).
 - Docs: [Snapshot Storage Layout](api-guide.md#snapshot-storage-layout), [Snapshot storage](../guides/operator-install.md#snapshot-storage)
+
+### `UserNamespaces`
+
+Lets an `ActorTemplate` run its containers in a user namespace (`host_users: false`), and lets a container in one unmask `/proc` (`security_context.proc_mount`), as Kubernetes `hostUsers` and `procMount` do.
+
+- Enable: `--preview=UserNamespaces` on the server and client opt-in (`kubectl ate --preview` or `Ate-Preview-Allowed: true`).
+- Version: introduced in v1.2 (off by default).
+- Docs: [User Namespaces](api-guide.md#user-namespaces-hostusers)
 
 <!-- END GENERATED: preview-gates -->

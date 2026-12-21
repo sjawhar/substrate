@@ -357,6 +357,53 @@ func TestValidateCreateActorTemplateRequest_PerTemplateSnapshotLocation(t *testi
 	}
 }
 
+// As in Kubernetes, a container may unmask /proc only when the template runs
+// its containers in a user namespace.
+func TestValidateCreateActorTemplateRequest_ProcMountNeedsUserNamespace(t *testing.T) {
+	procMount := field.NewPath("actor_template", "containers").Index(0).Child("security_context", "proc_mount")
+	unmasked := func(tmpl *ateapi.ActorTemplate) {
+		tmpl.Containers[0].SecurityContext = &ateapi.SecurityContext{ProcMount: ateapi.ProcMountType_PROC_MOUNT_TYPE_UNMASKED}
+	}
+	for _, tt := range []struct {
+		name      string
+		hostUsers *bool
+		mutate    func(*ateapi.ActorTemplate)
+		want      field.ErrorList
+	}{{
+		name:   "unmasked, host_users unset",
+		mutate: unmasked,
+		want:   field.ErrorList{field.Invalid(procMount, nil, "")},
+	}, {
+		name:      "unmasked, host_users true",
+		hostUsers: proto.Bool(true),
+		mutate:    unmasked,
+		want:      field.ErrorList{field.Invalid(procMount, nil, "")},
+	}, {
+		name:      "unmasked, host_users false",
+		hostUsers: proto.Bool(false),
+		mutate:    unmasked,
+	}, {
+		name:      "default, host_users false",
+		hostUsers: proto.Bool(false),
+		mutate: func(tmpl *ateapi.ActorTemplate) {
+			tmpl.Containers[0].SecurityContext = &ateapi.SecurityContext{ProcMount: ateapi.ProcMountType_PROC_MOUNT_TYPE_DEFAULT}
+		},
+	}, {
+		name:      "host_users false alone",
+		hostUsers: proto.Bool(false),
+	}} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := &ateapi.CreateActorTemplateRequest{ActorTemplate: validActorTemplate(func(tmpl *ateapi.ActorTemplate) {
+				tmpl.HostUsers = tt.hostUsers
+				if tt.mutate != nil {
+					tt.mutate(tmpl)
+				}
+			})}
+			assertValidateErr(t, ValidateCreateActorTemplateRequest(context.Background(), previewForTest(t, "UserNamespaces"), req), tt.want)
+		})
+	}
+}
+
 func TestValidateGetActorTemplateRequest(t *testing.T) {
 	tests := []struct {
 		name string
@@ -1087,6 +1134,44 @@ func TestValidateActorTemplate(t *testing.T) {
 			tmpl.Resources = &ateapi.ResourceRequirements{Limits: &ateapi.Resources{CpuMillicores: 1000, MemoryBytes: -1}}
 		},
 		want: field.ErrorList{field.Invalid(field.NewPath("resources", "limits", "memory_bytes"), nil, "").WithOrigin("minimum")},
+	}, {
+		name:            "host_users",
+		mutate:          func(tmpl *ateapi.ActorTemplate) { tmpl.HostUsers = proto.Bool(false) },
+		want:            field.ErrorList{field.Forbidden(field.NewPath("host_users"), "")},
+		wantWithPreview: map[string]field.ErrorList{"UserNamespaces": nil},
+	}, {
+		name: "proc_mount",
+		mutate: func(tmpl *ateapi.ActorTemplate) {
+			tmpl.Containers[0].SecurityContext = &ateapi.SecurityContext{ProcMount: ateapi.ProcMountType_PROC_MOUNT_TYPE_DEFAULT}
+		},
+		want:            field.ErrorList{field.Forbidden(field.NewPath("containers").Index(0).Child("security_context", "proc_mount"), "")},
+		wantWithPreview: map[string]field.ErrorList{"UserNamespaces": nil},
+	}, {
+		name: "proc_mount out of range",
+		mutate: func(tmpl *ateapi.ActorTemplate) {
+			tmpl.Containers[0].SecurityContext = &ateapi.SecurityContext{ProcMount: 3}
+		},
+		want:            field.ErrorList{field.Forbidden(field.NewPath("containers").Index(0).Child("security_context", "proc_mount"), "")},
+		wantWithPreview: map[string]field.ErrorList{"UserNamespaces": {field.Invalid(field.NewPath("containers").Index(0).Child("security_context", "proc_mount"), nil, "").WithOrigin("maximum")}},
+	}, {
+		name:            "devices",
+		mutate:          func(tmpl *ateapi.ActorTemplate) { tmpl.Containers[0].Devices = []string{"/dev/net/tun", "/dev/fuse"} },
+		want:            field.ErrorList{field.Forbidden(field.NewPath("containers").Index(0).Child("devices"), "")},
+		wantWithPreview: map[string]field.ErrorList{"ContainerDevices": nil},
+	}, {
+		name:   "unknown device",
+		mutate: func(tmpl *ateapi.ActorTemplate) { tmpl.Containers[0].Devices = []string{"/dev/kvm"} },
+		want:   field.ErrorList{field.Forbidden(field.NewPath("containers").Index(0).Child("devices"), "")},
+		wantWithPreview: map[string]field.ErrorList{"ContainerDevices": {
+			field.NotSupported[string](field.NewPath("containers").Index(0).Child("devices").Index(0), nil, nil),
+		}},
+	}, {
+		name:   "duplicate device",
+		mutate: func(tmpl *ateapi.ActorTemplate) { tmpl.Containers[0].Devices = []string{"/dev/fuse", "/dev/fuse"} },
+		want:   field.ErrorList{field.Forbidden(field.NewPath("containers").Index(0).Child("devices"), "")},
+		wantWithPreview: map[string]field.ErrorList{"ContainerDevices": {
+			field.Duplicate(field.NewPath("containers").Index(0).Child("devices").Index(1), nil),
+		}},
 	}}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

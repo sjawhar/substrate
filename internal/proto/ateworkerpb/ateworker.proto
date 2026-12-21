@@ -275,6 +275,13 @@ message WorkloadSpec {
   // +k8s:listType=map
   // +k8s:listMapKey=name
   repeated Container containers = 1;
+
+  // user_namespace runs the containers in one user namespace whose IDs map to
+  // the sandbox kernel's IDs from ocispec.UserNamespaceHostID up, and maps the
+  // owners of the files they see to match.
+  //
+  // +k8s:optional
+  bool user_namespace = 2;
 }
 
 // A container's mounts split into four typed lists. Each list's key keeps
@@ -364,6 +371,14 @@ message ContainerSpec {
 
   // cwd is the process working directory, the image's WORKDIR. Empty is "/".
   string cwd = 6;
+
+  // unmasked_proc leaves no path of /proc or /sys masked or read-only. atelet
+  // sets it only with WorkloadSpec.user_namespace.
+  bool unmasked_proc = 7;
+
+  // devices are the sandbox kernel's device nodes to create in the container,
+  // such as /dev/net/tun.
+  repeated string devices = 8;
 }
 // ProcessUser is a resolved process identity.
 message ProcessUser {

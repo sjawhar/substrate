@@ -238,13 +238,15 @@ func TestSnapshotManifestFidelityAbsent(t *testing.T) {
 }
 
 // TestPrepareOCIBundlesFillsContainerSpec pins that each container's spec
-// carries its resolved args, env, capabilities and resource limits.
+// carries its resolved args, env, capabilities, resource limits, /proc
+// masking and devices.
 func TestPrepareOCIBundlesFillsContainerSpec(t *testing.T) {
 	useTempNodeDirs(t)
 	host := imageVolumeTestRegistry(t)
 	image := host + "/actor:v1"
 	pushTestImage(t, image, singleFileLayer(t, "bin/app", "app"))
 	spec := &ateletpb.WorkloadSpec{
+		UserNamespace: true,
 		Containers: []*ateletpb.Container{{
 			Name:    "app",
 			Image:   image,
@@ -253,8 +255,10 @@ func TestPrepareOCIBundlesFillsContainerSpec(t *testing.T) {
 			Env:     []*ateletpb.EnvVar{{Name: "GREETING", Value: "hello"}},
 			SecurityContext: &ateletpb.SecurityContext{
 				Capabilities: &ateletpb.Capabilities{Add: []string{"SETUID"}, Drop: []string{"KILL"}},
+				ProcMount:    ateletpb.ProcMountType_PROC_MOUNT_TYPE_UNMASKED,
 			},
 			Resources: &ateletpb.ResourceRequirements{Limits: &ateletpb.Resources{MemoryBytes: 1 << 30, CpuMillicores: 500}},
+			Devices:   []string{"/dev/net/tun"},
 		}},
 	}
 
@@ -269,6 +273,8 @@ func TestPrepareOCIBundlesFillsContainerSpec(t *testing.T) {
 		Capabilities: []string{"CAP_AUDIT_WRITE", "CAP_NET_BIND_SERVICE", "CAP_SETUID"},
 		Resources:    &ateworkerpb.ResourceRequirements{Limits: &ateworkerpb.Resources{MemoryBytes: 1 << 30, CpuMillicores: 500}},
 		Cwd:          "/",
+		UnmaskedProc: true,
+		Devices:      []string{"/dev/net/tun"},
 	}}
 	if diff := cmp.Diff(want, got, protocmp.Transform()); diff != "" {
 		t.Errorf("prepareOCIBundles container specs mismatch (-want +got):\n%s", diff)
@@ -776,15 +782,19 @@ func TestBuildWorkerWorkloadSpecForwardsWakeupProbe(t *testing.T) {
 	}
 }
 
+// The worker builds each container's spec, and the actor's user namespace,
+// from what atelet forwards.
 func TestBuildWorkerWorkloadSpecForwardsContainerSpecs(t *testing.T) {
 	in := &ateletpb.WorkloadSpec{
-		Containers: []*ateletpb.Container{{Name: "main"}, {Name: "sidecar"}},
+		UserNamespace: true,
+		Containers:    []*ateletpb.Container{{Name: "main"}, {Name: "sidecar"}},
 	}
 	containerSpecs := []*ateworkerpb.ContainerSpec{
 		{Args: []string{"/app", "serve"}},
 		{Args: []string{"/sidecar"}},
 	}
 	want := &ateworkerpb.WorkloadSpec{
+		UserNamespace: true,
 		Containers: []*ateworkerpb.Container{
 			{Name: "main", ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app", "serve"}}},
 			{Name: "sidecar", ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/sidecar"}}},

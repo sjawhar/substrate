@@ -535,6 +535,12 @@ func TestWorkloadSpecFromActorTemplatePropagatesSecurityContext(t *testing.T) {
 				Image:           "fifth",
 				SecurityContext: &ateapi.SecurityContext{RunAsUser: proto.Int32(0)},
 			},
+			{
+				Name:            "unmasked",
+				Image:           "sixth",
+				SecurityContext: &ateapi.SecurityContext{ProcMount: ateapi.ProcMountType_PROC_MOUNT_TYPE_UNMASKED},
+				Devices:         []string{"/dev/net/tun", "/dev/fuse"},
+			},
 		},
 	}, nil, nil)
 	if err != nil {
@@ -575,10 +581,41 @@ func TestWorkloadSpecFromActorTemplatePropagatesSecurityContext(t *testing.T) {
 				Image:           "fifth",
 				SecurityContext: &ateletpb.SecurityContext{RunAsUser: proto.Int32(0)},
 			},
+			{
+				Name:            "unmasked",
+				Image:           "sixth",
+				SecurityContext: &ateletpb.SecurityContext{ProcMount: ateletpb.ProcMountType_PROC_MOUNT_TYPE_UNMASKED},
+				Devices:         []string{"/dev/net/tun", "/dev/fuse"},
+			},
 		},
 	}
 	if diff := cmp.Diff(want, got, protocmp.Transform()); diff != "" {
 		t.Errorf("WorkloadSpec mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// Only `host_users: false` asks for a user namespace; unset means true, as for
+// the Kubernetes field.
+func TestWorkloadSpecFromActorTemplateUserNamespace(t *testing.T) {
+	for _, tt := range []struct {
+		hostUsers *bool
+		want      bool
+	}{
+		{hostUsers: nil, want: false},
+		{hostUsers: proto.Bool(true), want: false},
+		{hostUsers: proto.Bool(false), want: true},
+	} {
+		got, err := workloadSpecFromActorTemplate(&ateapi.ActorTemplate{
+			Metadata:   &ateapi.ResourceMetadata{Atespace: "agent-ns", Name: "tmpl"},
+			HostUsers:  tt.hostUsers,
+			Containers: []*ateapi.Container{{Name: "main", Image: "main"}},
+		}, nil, nil)
+		if err != nil {
+			t.Fatalf("workloadSpecFromActorTemplate failed: %v", err)
+		}
+		if got.GetUserNamespace() != tt.want {
+			t.Errorf("host_users %v: user_namespace = %v, want %v", tt.hostUsers, got.GetUserNamespace(), tt.want)
+		}
 	}
 }
 

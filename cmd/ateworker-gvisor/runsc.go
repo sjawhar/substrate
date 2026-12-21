@@ -45,6 +45,8 @@ type runsc struct {
 	durableVolumes []string
 	// containers are the workload's containers, from the request.
 	containers []*ateworkerpb.Container
+	// userNamespace runs the containers in the actor's user namespace.
+	userNamespace bool
 	// flags holds the configured flags; must not be nil.
 	flags *flagStore
 	// enableCoreTags enables Linux core scheduling tags (--enable-core-tags).
@@ -124,7 +126,11 @@ func (r *runsc) writeSpec(containerName string) error {
 		if i < 0 {
 			return fmt.Errorf("container %q is not in the workload spec", containerName)
 		}
-		spec = ocispec.Build(ocispec.Options{ActorUID: r.actorUID, ActorDirs: r.actorDirs, Container: r.containers[i]})
+		var err error
+		spec, err = ocispec.Build(ocispec.Options{ActorUID: r.actorUID, ActorDirs: r.actorDirs, Container: r.containers[i], UserNamespace: r.userNamespace})
+		if err != nil {
+			return fmt.Errorf("while building the OCI spec for %q: %w", containerName, err)
+		}
 	}
 	ocispec.ShapeGVisor(spec, ocispec.GVisorOptions{
 		ActorUID:       r.actorUID,

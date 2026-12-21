@@ -688,7 +688,13 @@ type WorkloadSpec struct {
 	// +k8s:maxItems=10 # matches ateapi.ActorTemplate.containers
 	// +k8s:listType=map
 	// +k8s:listMapKey=name
-	Containers    []*Container `protobuf:"bytes,1,rep,name=containers,proto3" json:"containers,omitempty"`
+	Containers []*Container `protobuf:"bytes,1,rep,name=containers,proto3" json:"containers,omitempty"`
+	// user_namespace runs the containers in one user namespace whose IDs map to
+	// the sandbox kernel's IDs from ocispec.UserNamespaceHostID up, and maps the
+	// owners of the files they see to match.
+	//
+	// +k8s:optional
+	UserNamespace bool `protobuf:"varint,2,opt,name=user_namespace,json=userNamespace,proto3" json:"user_namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -728,6 +734,13 @@ func (x *WorkloadSpec) GetContainers() []*Container {
 		return x.Containers
 	}
 	return nil
+}
+
+func (x *WorkloadSpec) GetUserNamespace() bool {
+	if x != nil {
+		return x.UserNamespace
+	}
+	return false
 }
 
 // A container's mounts split into four typed lists. Each list's key keeps
@@ -889,7 +902,13 @@ type ContainerSpec struct {
 	// Unset is root.
 	User *ProcessUser `protobuf:"bytes,5,opt,name=user,proto3" json:"user,omitempty"`
 	// cwd is the process working directory, the image's WORKDIR. Empty is "/".
-	Cwd           string `protobuf:"bytes,6,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	Cwd string `protobuf:"bytes,6,opt,name=cwd,proto3" json:"cwd,omitempty"`
+	// unmasked_proc leaves no path of /proc or /sys masked or read-only. atelet
+	// sets it only with WorkloadSpec.user_namespace.
+	UnmaskedProc bool `protobuf:"varint,7,opt,name=unmasked_proc,json=unmaskedProc,proto3" json:"unmasked_proc,omitempty"`
+	// devices are the sandbox kernel's device nodes to create in the container,
+	// such as /dev/net/tun.
+	Devices       []string `protobuf:"bytes,8,rep,name=devices,proto3" json:"devices,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -964,6 +983,20 @@ func (x *ContainerSpec) GetCwd() string {
 		return x.Cwd
 	}
 	return ""
+}
+
+func (x *ContainerSpec) GetUnmaskedProc() bool {
+	if x != nil {
+		return x.UnmaskedProc
+	}
+	return false
+}
+
+func (x *ContainerSpec) GetDevices() []string {
+	if x != nil {
+		return x.Devices
+	}
+	return nil
 }
 
 // ProcessUser is a resolved process identity.
@@ -2272,11 +2305,12 @@ const file_internal_proto_ateworkerpb_ateworker_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x11\n" +
 	"\x0f_egress_gateway\")\n" +
 	"\rEgressGateway\x12\x18\n" +
-	"\aaddress\x18\x01 \x01(\tR\aaddress\"D\n" +
+	"\aaddress\x18\x01 \x01(\tR\aaddress\"k\n" +
 	"\fWorkloadSpec\x124\n" +
 	"\n" +
 	"containers\x18\x01 \x03(\v2\x14.ateworker.ContainerR\n" +
-	"containers\"\xd7\x03\n" +
+	"containers\x12%\n" +
+	"\x0euser_namespace\x18\x02 \x01(\bR\ruserNamespace\"\xd7\x03\n" +
 	"\tContainer\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x129\n" +
 	"\fwakeup_probe\x18\x02 \x01(\v2\x16.ateworker.WakeupProbeR\vwakeupProbe\x12Q\n" +
@@ -2284,14 +2318,16 @@ const file_internal_proto_ateworkerpb_ateworker_proto_rawDesc = "" +
 	"\x16external_volume_mounts\x18\x04 \x03(\v2\x16.ateworker.VolumeMountR\x14externalVolumeMounts\x12Q\n" +
 	"\x19system_info_volume_mounts\x18\x05 \x03(\v2\x16.ateworker.VolumeMountR\x16systemInfoVolumeMounts\x12F\n" +
 	"\x13image_volume_mounts\x18\x06 \x03(\v2\x16.ateworker.VolumeMountR\x11imageVolumeMounts\x12?\n" +
-	"\x0econtainer_spec\x18\a \x01(\v2\x18.ateworker.ContainerSpecR\rcontainerSpec\"\xdb\x01\n" +
+	"\x0econtainer_spec\x18\a \x01(\v2\x18.ateworker.ContainerSpecR\rcontainerSpec\"\x9a\x02\n" +
 	"\rContainerSpec\x12\x12\n" +
 	"\x04args\x18\x01 \x03(\tR\x04args\x12\x15\n" +
 	"\x03env\x18\x02 \x03(\tB\x03\x80\x01\x01R\x03env\x12\"\n" +
 	"\fcapabilities\x18\x03 \x03(\tR\fcapabilities\x12=\n" +
 	"\tresources\x18\x04 \x01(\v2\x1f.ateworker.ResourceRequirementsR\tresources\x12*\n" +
 	"\x04user\x18\x05 \x01(\v2\x16.ateworker.ProcessUserR\x04user\x12\x10\n" +
-	"\x03cwd\x18\x06 \x01(\tR\x03cwd\"Z\n" +
+	"\x03cwd\x18\x06 \x01(\tR\x03cwd\x12#\n" +
+	"\runmasked_proc\x18\a \x01(\bR\funmaskedProc\x12\x18\n" +
+	"\adevices\x18\b \x03(\tR\adevices\"Z\n" +
 	"\vProcessUser\x12\x10\n" +
 	"\x03uid\x18\x01 \x01(\rR\x03uid\x12\x10\n" +
 	"\x03gid\x18\x02 \x01(\rR\x03gid\x12'\n" +

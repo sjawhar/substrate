@@ -120,11 +120,15 @@ type VirtiofsdOptions struct {
 	Log        io.Writer
 	// SysProcAttr, when set, is applied to the virtiofsd process.
 	SysProcAttr *syscall.SysProcAttr
+	// UserNamespace shows the guest every host ID shifted by
+	// ocispec.UserNamespaceHostID, the actor's user namespace mapping, so a
+	// container in it sees the files with the owners they have on the host.
+	UserNamespace bool
 }
 
 // virtiofsdArgs builds the virtiofsd command line for o.
 func virtiofsdArgs(o VirtiofsdOptions) []string {
-	return []string{
+	args := []string{
 		"--socket-path=" + o.SocketPath,
 		"--shared-dir=" + o.SharedDir,
 		// Namespace isolation uses pivot_root, not the separate chroot mode.
@@ -150,6 +154,15 @@ func virtiofsdArgs(o VirtiofsdOptions) []string {
 		// virtiofsd exits at startup if its child set requests it.
 		"--modcaps=-mknod",
 	}
+	if o.UserNamespace {
+		// The guest translation of an idmapped mount: host ID n is guest ID
+		// n+UserNamespaceHostID, which the container's mapping shows as n.
+		// Guest IDs outside the range, such as the kata-agent's root, pass
+		// through unchanged.
+		m := fmt.Sprintf("map:%d:0:%d", ocispec.UserNamespaceHostID, ocispec.UserNamespaceSize)
+		args = append(args, "--translate-uid", m, "--translate-gid", m)
+	}
+	return args
 }
 
 // StartVirtiofsd launches virtiofsd in find-paths migration mode serving o.SharedDir

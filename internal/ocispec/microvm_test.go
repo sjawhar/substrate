@@ -15,6 +15,7 @@
 package ocispec
 
 import (
+	"fmt"
 	"reflect"
 	"regexp"
 	"slices"
@@ -141,7 +142,7 @@ func eqInt64Ptr(a, b *int64) bool {
 // unbound the container.
 func TestShapeMicroVM_KeepsDeclaredContainerLimits(t *testing.T) {
 	const declared = 64 * 1024 * 1024
-	spec := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{
+	spec := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{
 		Args:      []string{"/app"},
 		Resources: &ateworkerpb.ResourceRequirements{Limits: &ateworkerpb.Resources{MemoryBytes: declared}},
 	}}})
@@ -160,7 +161,7 @@ func TestShapeMicroVM_KeepsDeclaredContainerLimits(t *testing.T) {
 // A container that declares nothing must stay unbounded inside the guest: guest
 // RAM is the real ceiling, and a cap equal to the whole guest can never bind.
 func TestShapeMicroVM_LeavesUndeclaredContainerUnlimited(t *testing.T) {
-	spec := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
+	spec := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
 	if err := ShapeMicroVM(spec, MicroVMOptions{ActorDirs: parityActorDirs, ContainerName: "app"}); err != nil {
 		t.Fatalf("ShapeMicroVM() = %v", err)
 	}
@@ -176,7 +177,7 @@ func TestShapeMicroVM_LeavesUndeclaredContainerUnlimited(t *testing.T) {
 func TestShapeMicroVM_AllowsLowPortsInTheGuest(t *testing.T) {
 	const portStart = "net.ipv4.ip_unprivileged_port_start"
 
-	spec := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
+	spec := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
 	if _, ok := spec.Linux.Sysctl[portStart]; ok {
 		t.Errorf("Build() set %s; it must be micro-VM only", portStart)
 	}
@@ -187,7 +188,7 @@ func TestShapeMicroVM_AllowsLowPortsInTheGuest(t *testing.T) {
 		t.Errorf("%s = %q, want \"0\"", portStart, v)
 	}
 
-	preset := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
+	preset := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
 	preset.Linux.Sysctl = map[string]string{portStart: "1024"}
 	if err := ShapeMicroVM(preset, MicroVMOptions{ActorDirs: parityActorDirs, ContainerName: "app"}); err != nil {
 		t.Fatalf("ShapeMicroVM() = %v", err)
@@ -198,7 +199,7 @@ func TestShapeMicroVM_AllowsLowPortsInTheGuest(t *testing.T) {
 }
 
 func TestShapeMicroVM_VolumesAreNodev(t *testing.T) {
-	spec := Build(parityOptions)
+	spec := mustBuild(t, parityOptions)
 	if err := ShapeMicroVM(spec, MicroVMOptions{ActorDirs: parityActorDirs, ContainerName: "app"}); err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +224,7 @@ func TestShapeMicroVM_VolumesAreNodev(t *testing.T) {
 
 func TestShapeMicroVM_AllowsPingWithoutNetRaw(t *testing.T) {
 	const key = "net.ipv4.ping_group_range"
-	spec := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
+	spec := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
 	if err := ShapeMicroVM(spec, MicroVMOptions{ActorDirs: parityActorDirs, ContainerName: "app"}); err != nil {
 		t.Fatal(err)
 	}
@@ -232,41 +233,68 @@ func TestShapeMicroVM_AllowsPingWithoutNetRaw(t *testing.T) {
 	}
 }
 
+// An unmasked container gets none of the masks, as containerd gives a
+// Kubernetes procMount: Unmasked container.
 func TestShapeMicroVM_MasksProcAndSys(t *testing.T) {
-	spec := Build(parityOptions)
+	roTmpfs := []string{"ro", "nr_blocks=1", "nr_inodes=1"}
+	for _, unmasked := range []bool{false, true} {
+		spec := mustBuild(t, parityOptions)
+		if err := ShapeMicroVM(spec, MicroVMOptions{ActorDirs: parityActorDirs, ContainerName: "app", UnmaskedProc: unmasked}); err != nil {
+			t.Fatalf("ShapeMicroVM() = %v", err)
+		}
+		for _, tc := range []struct {
+			path     string
+			readonly bool
+			masked   bool
+			mount    *specs.Mount
+		}{
+			{path: "/proc/sys", readonly: true},
+			{path: "/proc/kcore", masked: true},
+			{path: "/sys/firmware", mount: &specs.Mount{Destination: "/sys/firmware", Type: "tmpfs", Source: "tmpfs", Options: roTmpfs}},
+			// Not in the guest kernel, so masking them would fail container start.
+			{path: "/proc/asound"},
+			{path: "/proc/scsi"},
+			{path: "/sys/devices/virtual/powercap"},
+		} {
+			if unmasked {
+				tc.readonly, tc.masked, tc.mount = false, false, nil
+			}
+			t.Run(fmt.Sprintf("unmasked=%v%s", unmasked, tc.path), func(t *testing.T) {
+				if got := slices.Contains(spec.Linux.ReadonlyPaths, tc.path); got != tc.readonly {
+					t.Errorf("in ReadonlyPaths = %v, want %v", got, tc.readonly)
+				}
+				if got := slices.Contains(spec.Linux.MaskedPaths, tc.path); got != tc.masked {
+					t.Errorf("in MaskedPaths = %v, want %v", got, tc.masked)
+				}
+				var got *specs.Mount
+				if i := slices.IndexFunc(spec.Mounts, func(m specs.Mount) bool { return m.Destination == tc.path }); i >= 0 {
+					got = &spec.Mounts[i]
+				}
+				if !reflect.DeepEqual(got, tc.mount) {
+					t.Errorf("mount = %+v, want %+v", got, tc.mount)
+				}
+			})
+		}
+	}
+}
+
+// A device the spec asks for is allowed in the guest's device cgroup, after
+// kata's default allowlist.
+func TestShapeMicroVM_AllowsDevices(t *testing.T) {
+	spec := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{
+		Args:    []string{"/app"},
+		Devices: []string{"/dev/net/tun", "/dev/fuse"},
+	}}})
 	if err := ShapeMicroVM(spec, MicroVMOptions{ActorDirs: parityActorDirs, ContainerName: "app"}); err != nil {
 		t.Fatalf("ShapeMicroVM() = %v", err)
 	}
-	roTmpfs := []string{"ro", "nr_blocks=1", "nr_inodes=1"}
-	for _, tc := range []struct {
-		path     string
-		readonly bool
-		masked   bool
-		mount    *specs.Mount
-	}{
-		{path: "/proc/sys", readonly: true},
-		{path: "/proc/kcore", masked: true},
-		{path: "/sys/firmware", mount: &specs.Mount{Destination: "/sys/firmware", Type: "tmpfs", Source: "tmpfs", Options: roTmpfs}},
-		// Not in the guest kernel, so masking them would fail container start.
-		{path: "/proc/asound"},
-		{path: "/proc/scsi"},
-		{path: "/sys/devices/virtual/powercap"},
-	} {
-		t.Run(tc.path, func(t *testing.T) {
-			if got := slices.Contains(spec.Linux.ReadonlyPaths, tc.path); got != tc.readonly {
-				t.Errorf("in ReadonlyPaths = %v, want %v", got, tc.readonly)
-			}
-			if got := slices.Contains(spec.Linux.MaskedPaths, tc.path); got != tc.masked {
-				t.Errorf("in MaskedPaths = %v, want %v", got, tc.masked)
-			}
-			var got *specs.Mount
-			if i := slices.IndexFunc(spec.Mounts, func(m specs.Mount) bool { return m.Destination == tc.path }); i >= 0 {
-				got = &spec.Mounts[i]
-			}
-			if !reflect.DeepEqual(got, tc.mount) {
-				t.Errorf("mount = %+v, want %+v", got, tc.mount)
-			}
-		})
+	ten, tun, fuse := int64(10), int64(200), int64(229)
+	want := append(guestResources().Devices,
+		specs.LinuxDeviceCgroup{Allow: true, Type: "c", Major: &ten, Minor: &tun, Access: "rwm"},
+		specs.LinuxDeviceCgroup{Allow: true, Type: "c", Major: &ten, Minor: &fuse, Access: "rwm"},
+	)
+	if got := spec.Linux.Resources.Devices; !reflect.DeepEqual(got, want) {
+		t.Errorf("Resources.Devices =\n%+v\nwant\n%+v", got, want)
 	}
 }
 
@@ -287,7 +315,7 @@ func TestGuestMaskedDirPaths(t *testing.T) {
 }
 
 func TestShapeMicroVM_SystemMounts(t *testing.T) {
-	spec := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
+	spec := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
 	if err := ShapeMicroVM(spec, MicroVMOptions{ActorDirs: parityActorDirs, ContainerName: "app"}); err != nil {
 		t.Fatalf("ShapeMicroVM() = %v", err)
 	}

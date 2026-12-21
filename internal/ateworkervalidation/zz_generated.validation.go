@@ -925,6 +925,8 @@ func Validate_ContainerSpec(
 
 	// field ateworkerpb.ContainerSpec.User has no validation
 	// field ateworkerpb.ContainerSpec.Cwd has no validation
+	// field ateworkerpb.ContainerSpec.UnmaskedProc has no validation
+	// field ateworkerpb.ContainerSpec.Devices has no validation
 	return errs
 }
 
@@ -2551,6 +2553,34 @@ func Validate_WorkloadSpec(
 				return oldObj.Containers
 			})
 		errs = append(errs, fn(fldPath.Child("containers"), obj.Containers, oldVal, oldObj != nil)...)
+	}
+
+	{ // field ateworkerpb.WorkloadSpec.UserNamespace
+		fn := func(
+			fldPath *field.Path,
+			obj, oldObj *bool,
+			oldValueCorrelated bool) (errs field.ErrorList) {
+			// don't revalidate unchanged data
+			if oldValueCorrelated && op.Type == operation.Update {
+				if obj == oldObj || (obj != nil && oldObj != nil && *obj == *oldObj) {
+					return nil
+				}
+			}
+			// call field-attached validations
+			earlyReturn := false
+			if e := validate.OptionalValue(ctx, op, fldPath, obj, oldObj).MarkShortCircuit(); len(e) != 0 {
+				earlyReturn = true
+			}
+			if earlyReturn {
+				return // do not proceed
+			}
+			return
+		}
+		oldVal := safe.Field(oldObj,
+			func(oldObj *ateworkerpb.WorkloadSpec) *bool {
+				return &oldObj.UserNamespace
+			})
+		errs = append(errs, fn(fldPath.Child("user_namespace"), &obj.UserNamespace, oldVal, oldObj != nil)...)
 	}
 
 	return errs

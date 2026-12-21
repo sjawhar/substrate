@@ -660,6 +660,12 @@ message WorkloadSpec {
   // +k8s:listType=map
   // +k8s:listMapKey=name
   repeated Volume volumes = 2;
+
+  // user_namespace runs the containers in a user namespace: the template's
+  // `host_users` is `false`.
+  //
+  // +k8s:optional
+  bool user_namespace = 3;
 }
 
 message DurableDirVolumeSource {
@@ -899,6 +905,15 @@ message Container {
   //
   // +k8s:optional
   ResourceRequirements resources = 9;
+
+  // devices are the sandbox kernel's device nodes to create in the container,
+  // from the ActorTemplate.
+  //
+  // +k8s:optional
+  // +k8s:maxItems=16 # matches the template's devices bound
+  // +k8s:listType=set
+  // +k8s:customValidation # one of resources.AllowedDevices
+  repeated string devices = 10;
 }
 
 // SecurityContext holds security settings for a container's process.
@@ -930,6 +945,23 @@ message SecurityContext {
   // +k8s:listType=set
   // +k8s:eachVal=+k8s:minimum=0
   repeated int32 supplemental_groups = 4;
+
+  // proc_mount is the template's `proc_mount`.
+  //
+  // +k8s:optional
+  // +k8s:maximum=2 # keep this in sync with the ProcMountType enum
+  ProcMountType proc_mount = 5;
+}
+
+// ProcMountType mirrors the public ateapi enum: which paths of `/proc` and
+// `/sys` the runtime masks or makes read-only.
+enum ProcMountType {
+  // Not set. Means PROC_MOUNT_TYPE_DEFAULT.
+  PROC_MOUNT_TYPE_UNSPECIFIED = 0;
+  // The runtime's default masked and read-only paths.
+  PROC_MOUNT_TYPE_DEFAULT = 1;
+  // No masked or read-only paths.
+  PROC_MOUNT_TYPE_UNMASKED = 2;
 }
 
 // Capabilities adjusts a container's Linux capabilities relative to the default

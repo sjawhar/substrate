@@ -108,7 +108,7 @@ func TestShapeGVisor_SystemMounts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			actorDirs := &ateworkerpb.ActorDirs{DurableDirVolumeMountsDir: durableDir}
-			spec := Build(Options{
+			spec := mustBuild(t, Options{
 				ActorDirs: actorDirs,
 				Container: &ateworkerpb.Container{
 					ContainerSpec:          &ateworkerpb.ContainerSpec{Args: []string{"/app"}},

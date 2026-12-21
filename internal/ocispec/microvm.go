@@ -55,13 +55,20 @@ type MicroVMOptions struct {
 	// staged into the share.
 	ActorDirs     *ateworkerpb.ActorDirs
 	ContainerName string
+	// UnmaskedProc leaves out the masked and read-only paths.
+	UnmaskedProc bool
+	// UserNamespace runs the container in the guest's user namespace for the
+	// actor, mapped by userNamespaceMappings. kata-agent creates it once per
+	// guest and every container of the actor joins it.
+	UserNamespace bool
 }
 
 // ShapeMicroVM repoints volume bind mounts to guest share paths, applies
 // containerd's default read-only paths and the subset of its default masked
-// paths that exists in the guest, fills in kata's default resources, and lifts
-// the guest's privileged-port limit. It must run on an unshaped spec, and
-// errors on a bind it cannot place in the guest.
+// paths that exists in the guest unless o.UnmaskedProc, adds the actor's user
+// namespace if o.UserNamespace, fills in kata's default resources, allows the
+// spec's devices, and lifts the guest's privileged-port limit. It must run on
+// an unshaped spec, and errors on a bind it cannot place in the guest.
 func ShapeMicroVM(spec *specs.Spec, o MicroVMOptions) error {
 	for i := range spec.Mounts {
 		m := &spec.Mounts[i]
@@ -83,12 +90,19 @@ func ShapeMicroVM(spec *specs.Spec, o MicroVMOptions) error {
 	}
 	// Mask each directory with a read-only tmpfs, as runc's maskDir does.
 	// https://github.com/opencontainers/runc/blob/7d36b05953ebb377900a0a565d8b0754e464be0b/libcontainer/rootfs_linux.go#L1338-L1350
-	for _, dir := range guestMaskedDirPaths(runtime.GOARCH) {
-		spec.Mounts = append(spec.Mounts, specs.Mount{Destination: dir, Type: "tmpfs", Source: "tmpfs", Options: []string{"ro", "nr_blocks=1", "nr_inodes=1"}})
+	if !o.UnmaskedProc {
+		for _, dir := range guestMaskedDirPaths(runtime.GOARCH) {
+			spec.Mounts = append(spec.Mounts, specs.Mount{Destination: dir, Type: "tmpfs", Source: "tmpfs", Options: []string{"ro", "nr_blocks=1", "nr_inodes=1"}})
+		}
 	}
 
 	if spec.Linux == nil {
 		spec.Linux = &specs.Linux{}
+	}
+	if o.UserNamespace {
+		spec.Linux.Namespaces = append(spec.Linux.Namespaces, specs.LinuxNamespace{Type: specs.UserNamespace})
+		spec.Linux.UIDMappings = userNamespaceMappings()
+		spec.Linux.GIDMappings = userNamespaceMappings()
 	}
 	// gVisor has no privileged-port limit, and runsc ignores this key.
 	if spec.Linux.Sysctl == nil {
@@ -103,12 +117,20 @@ func ShapeMicroVM(spec *specs.Spec, o MicroVMOptions) error {
 		spec.Linux.Sysctl["net.ipv4.ping_group_range"] = "0 2147483647"
 	}
 	// gVisor needs neither list: its procfs and sysfs leave out the masked
-	// files and keep most of /proc/sys read-only.
-	spec.Linux.MaskedPaths = guestMaskedFilePaths()
-	spec.Linux.ReadonlyPaths = guestReadonlyPaths()
+	// files and keep most of /proc/sys read-only. An unmasked container gets
+	// neither, as containerd gives a Kubernetes procMount: Unmasked container.
+	if !o.UnmaskedProc {
+		spec.Linux.MaskedPaths = guestMaskedFilePaths()
+		spec.Linux.ReadonlyPaths = guestReadonlyPaths()
+	}
 	// The container's own declared limits survive the merge; StartRootfsContainer
 	// sets CgroupsPath.
 	spec.Linux.Resources = mergeKataResources(spec.Linux.Resources)
+	for _, d := range spec.Linux.Devices {
+		spec.Linux.Resources.Devices = append(spec.Linux.Resources.Devices, specs.LinuxDeviceCgroup{
+			Allow: true, Type: d.Type, Major: &d.Major, Minor: &d.Minor, Access: "rwm",
+		})
+	}
 	return nil
 }
 

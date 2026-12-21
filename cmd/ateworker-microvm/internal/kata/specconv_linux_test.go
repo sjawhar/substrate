@@ -17,10 +17,14 @@
 package kata
 
 import (
+	"os"
 	"slices"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"go.ate.dev/substrate/cmd/ateworker-microvm/internal/third_party/kata/agentpb"
+	"google.golang.org/protobuf/testing/protocmp"
 )
 
 // The agent applies cgroup limits from the spec it is sent, so anything this
@@ -192,5 +196,29 @@ func TestSpecToAgentPB_ForwardsCwd(t *testing.T) {
 	got := SpecToAgentPB(&specs.Spec{Process: &specs.Process{Cwd: "/work"}})
 	if got.GetProcess().GetCwd() != "/work" {
 		t.Fatalf("Process.Cwd = %q, want /work", got.GetProcess().GetCwd())
+	}
+}
+
+// The agent creates the user namespace and the device nodes from the spec it
+// is sent; dropped, the container would run as the guest's root and without
+// its devices.
+func TestSpecToAgentPB_ForwardsUserNamespaceAndDevices(t *testing.T) {
+	mode := os.FileMode(0o666)
+	var root uint32
+	mapping := []specs.LinuxIDMapping{{ContainerID: 0, HostID: 65536, Size: 4294836224}}
+	got := SpecToAgentPB(&specs.Spec{Linux: &specs.Linux{
+		Namespaces:  []specs.LinuxNamespace{{Type: specs.MountNamespace}, {Type: specs.UserNamespace}},
+		UIDMappings: mapping,
+		GIDMappings: mapping,
+		Devices:     []specs.LinuxDevice{{Path: "/dev/net/tun", Type: "c", Major: 10, Minor: 200, FileMode: &mode, UID: &root, GID: &root}},
+	}})
+	want := &agentpb.Linux{
+		Namespaces:  []*agentpb.LinuxNamespace{{Type: "mount"}, {Type: "user"}},
+		UIDMappings: []*agentpb.LinuxIDMapping{{ContainerID: 0, HostID: 65536, Size: 4294836224}},
+		GIDMappings: []*agentpb.LinuxIDMapping{{ContainerID: 0, HostID: 65536, Size: 4294836224}},
+		Devices:     []*agentpb.LinuxDevice{{Path: "/dev/net/tun", Type: "c", Major: 10, Minor: 200, FileMode: 0o666}},
+	}
+	if diff := cmp.Diff(want, got.GetLinux(), protocmp.Transform()); diff != "" {
+		t.Errorf("Linux mismatch (-want +got):\n%s", diff)
 	}
 }

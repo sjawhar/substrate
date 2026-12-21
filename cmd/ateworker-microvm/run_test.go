@@ -225,7 +225,7 @@ func TestWorkloadIDs(t *testing.T) {
 		}
 		containers = append(containers, &ateworkerpb.Container{Name: name, ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}})
 	}
-	ctrs, err := (&AteWorkerService{}).buildActorContainers("uid", dirs, containers)
+	ctrs, err := (&AteWorkerService{}).buildActorContainers("uid", dirs, containers, false)
 	if err != nil {
 		t.Fatal(err)
 	}

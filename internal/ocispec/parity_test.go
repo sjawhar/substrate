@@ -58,7 +58,7 @@ var paritySize = sizing.SandboxSize{MilliCPU: 500, MemoryBytes: 512 << 20}
 
 // Build's output contains no runtime-specific literals.
 func TestBuild_IsRuntimeNeutral(t *testing.T) {
-	b, err := json.Marshal(Build(parityOptions))
+	b, err := json.Marshal(mustBuild(t, parityOptions))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestShapers_PreserveEveryVolumeMount(t *testing.T) {
 		},
 	}} {
 		t.Run(tc.runtime, func(t *testing.T) {
-			spec := Build(parityOptions)
+			spec := mustBuild(t, parityOptions)
 			if err := tc.shape(spec); err != nil {
 				t.Fatalf("shaping the spec: %v", err)
 			}
@@ -141,7 +141,7 @@ func TestShapers_PreserveProcess(t *testing.T) {
 			opts.Container = proto.Clone(parityOptions.Container).(*ateworkerpb.Container)
 			opts.Container.ContainerSpec.User = &ateworkerpb.ProcessUser{Uid: 65532, Gid: 65534, AdditionalGids: []uint32{44}}
 			opts.Container.ContainerSpec.Cwd = "/work"
-			spec := Build(opts)
+			spec := mustBuild(t, opts)
 			if err := tc.shape(spec); err != nil {
 				t.Fatalf("shaping the spec: %v", err)
 			}
@@ -159,7 +159,7 @@ func TestShapers_PreserveProcess(t *testing.T) {
 // ShapeMicroVM rewrites bind sources to their guest share paths, switches bind
 // to rbind, and keeps nodev.
 func TestShapeMicroVM_TranslatesSourcesIntoTheShare(t *testing.T) {
-	spec := Build(parityOptions)
+	spec := mustBuild(t, parityOptions)
 	if err := ShapeMicroVM(spec, MicroVMOptions{ActorDirs: parityActorDirs, ContainerName: "app"}); err != nil {
 		t.Fatalf("ShapeMicroVM() = %v", err)
 	}
@@ -185,7 +185,7 @@ func TestShapeMicroVM_TranslatesSourcesIntoTheShare(t *testing.T) {
 
 // ShapeMicroVM errors on a bind that is not staged into the share.
 func TestShapeMicroVM_UnstagedSourceIsAnError(t *testing.T) {
-	spec := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
+	spec := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
 	spec.Mounts = append(spec.Mounts, specs.Mount{Destination: "/mnt/new", Type: "bind", Source: "/var/lib/ate/new-kind/x"})
 	if err := ShapeMicroVM(spec, MicroVMOptions{ActorDirs: parityActorDirs, ContainerName: "app"}); err == nil {
 		t.Fatal("ShapeMicroVM() = nil, want an error for a bind that is not staged into the share")
@@ -194,7 +194,7 @@ func TestShapeMicroVM_UnstagedSourceIsAnError(t *testing.T) {
 
 // Shaping a spec twice leaves its mounts and options unchanged.
 func TestShapeGVisor_Idempotent(t *testing.T) {
-	spec := Build(parityOptions)
+	spec := mustBuild(t, parityOptions)
 	o := GVisorOptions{ActorUID: testActorUID, ActorDirs: parityActorDirs, ContainerName: "app", Size: paritySize}
 	ShapeGVisor(spec, o)
 	first := make([]specs.Mount, len(spec.Mounts))
@@ -238,7 +238,7 @@ func TestShapeGVisor_Sandbox(t *testing.T) {
 // binds. The sandbox spec keeps its limits, cgroup, and namespaces.
 func TestShapeGVisor_AppliesTheActorSize(t *testing.T) {
 	for _, name := range []string{"app", SandboxID} {
-		spec := Build(parityOptions)
+		spec := mustBuild(t, parityOptions)
 		if name == SandboxID {
 			spec = BuildSandbox(testActorUID)
 		}

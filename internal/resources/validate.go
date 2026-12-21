@@ -511,6 +511,31 @@ func ValidateDropCapabilities(fldPath *field.Path, caps []string) field.ErrorLis
 	return errs
 }
 
+// AllowedDevices are the device nodes of the sandbox kernel a container may
+// ask for.
+var AllowedDevices = sets.New("/dev/fuse", "/dev/net/tun")
+
+// ValidateDevices accepts only AllowedDevices.
+func ValidateDevices(fldPath *field.Path, devices []string) field.ErrorList {
+	var errs field.ErrorList
+	for i, d := range devices {
+		if !AllowedDevices.Has(d) {
+			errs = append(errs, field.NotSupported(fldPath.Index(i), d, sets.List(AllowedDevices)))
+		}
+	}
+	return errs
+}
+
+// UserNamespacesCapability and ContainerDevicesCapability are worker capability
+// tokens for a template's `host_users: false` and its containers' `devices`.
+// The scheduler places an actor that uses either only on workers that declare
+// its token, so a worker that predates the field, and would ignore it, never
+// starts or restores the actor.
+const (
+	UserNamespacesCapability   = "user-namespaces-v1"
+	ContainerDevicesCapability = "container-devices-v1"
+)
+
 // validateCapabilityName rejects names too long or spelled with "CAP_".
 func validateCapabilityName(p *field.Path, c string) *field.Error {
 	switch {

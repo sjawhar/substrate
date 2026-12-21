@@ -2321,6 +2321,8 @@ func (s *Atelet) prepareOCIBundles(
 				Resources:    toAteworkerResources(ctr.GetResources()),
 				User:         user,
 				Cwd:          cwd,
+				UnmaskedProc: ctr.GetSecurityContext().GetProcMount() == ateletpb.ProcMountType_PROC_MOUNT_TYPE_UNMASKED,
+				Devices:      ctr.GetDevices(),
 			}
 			return nil
 		})
@@ -2355,7 +2357,7 @@ func buildWorkerWorkloadSpec(spec *ateletpb.WorkloadSpec, containerSpecs []*atew
 		volumes[name] = vol
 	}
 
-	out := &ateworkerpb.WorkloadSpec{}
+	out := &ateworkerpb.WorkloadSpec{UserNamespace: spec.GetUserNamespace()}
 	for i, ctr := range spec.GetContainers() {
 		var ddMounts []*ateworkerpb.VolumeMount
 		var extMounts []*ateworkerpb.VolumeMount

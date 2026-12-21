@@ -345,6 +345,7 @@ func do(ctx context.Context) error {
 		Actors:               *maxActors,
 		PodIPs:               workerPodIPs,
 		MemoryReservedBytes:  memoryReservedBytes,
+		Capabilities:         []string{resources.UserNamespacesCapability, resources.ContainerDevicesCapability},
 		SandboxClass:         string(atev1.SandboxClassGvisor),
 		RuntimesFile:         nodepath.WorkerSandboxRuntimesPath(*podUID),
 	}
@@ -734,6 +735,7 @@ func (s *AteWorkerService) RunWorkload(ctx context.Context, req *ateworkerpb.Run
 		size:           sizing.FromLimits(req.GetResources().GetLimits()),
 		durableVolumes: durableVolumeNames(req.GetSpec()),
 		containers:     req.GetSpec().GetContainers(),
+		userNamespace:  req.GetSpec().GetUserNamespace(),
 		flags:          s.flags,
 		enableCoreTags: s.enableCoreTags,
 	}
@@ -1181,6 +1183,7 @@ func (s *AteWorkerService) RestoreWorkload(ctx context.Context, req *ateworkerpb
 		size:           sizing.FromLimits(req.GetResources().GetLimits()),
 		durableVolumes: durableVolumeNames(req.GetSpec()),
 		containers:     req.GetSpec().GetContainers(),
+		userNamespace:  req.GetSpec().GetUserNamespace(),
 		flags:          s.flags,
 		enableCoreTags: s.enableCoreTags,
 	}

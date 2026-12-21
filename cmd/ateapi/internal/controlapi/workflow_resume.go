@@ -669,11 +669,18 @@ func schedulingConstraints(actor *ateapi.Actor, tmpl *ateapi.ActorTemplate) sche
 		preferredNode = actor.GetStatus().GetAssignedNode()
 	}
 	required := requiredSnapshotRuntime(snap, tmpl)
+	requiredCaps := slices.Clone(snap.GetCapabilities().GetRequired())
+	if tmpl.HostUsers != nil && !*tmpl.HostUsers {
+		requiredCaps = append(requiredCaps, resources.UserNamespacesCapability)
+	}
+	if slices.ContainsFunc(tmpl.GetContainers(), func(c *ateapi.Container) bool { return len(c.GetDevices()) > 0 }) {
+		requiredCaps = append(requiredCaps, resources.ContainerDevicesCapability)
+	}
 	c := scheduling.Constraints{
 		SandboxClass:         snap.GetSandboxRuntime().GetSandboxClass(),
 		SnapshotRuntime:      hardware.NewRequirement(required),
 		MinFidelity:          ateapi.SnapshotFidelity_SNAPSHOT_FIDELITY_MEMORY,
-		RequiredCapabilities: scheduling.NewCapabilityRequirement(snap.GetCapabilities().GetRequired()),
+		RequiredCapabilities: scheduling.NewCapabilityRequirement(requiredCaps),
 		ActorSelector:        labels.SelectorFromSet(labels.Set(actor.GetWorkerSelector().GetMatchLabels())),
 		PreferredNode:        preferredNode,
 		Limits:               tmpl.GetResources().GetLimits(),

@@ -117,6 +117,28 @@ func TestVirtiofsdArgs(t *testing.T) {
 	}
 }
 
+// In the actor's user namespace, virtiofsd shifts every host ID by the
+// mapping's host base, so the container sees the owners the host records.
+// Without it, the guest sees host IDs unchanged.
+func TestVirtiofsdArgs_UserNamespace(t *testing.T) {
+	translation := func(args []string) []string {
+		var out []string
+		for i, a := range args {
+			if (a == "--translate-uid" || a == "--translate-gid") && i+1 < len(args) {
+				out = append(out, a, args[i+1])
+			}
+		}
+		return out
+	}
+	if got := translation(virtiofsdArgs(VirtiofsdOptions{})); got != nil {
+		t.Errorf("translation without a user namespace = %v, want none", got)
+	}
+	want := []string{"--translate-uid", "map:65536:0:4294836224", "--translate-gid", "map:65536:0:4294836224"}
+	if got := translation(virtiofsdArgs(VirtiofsdOptions{UserNamespace: true})); !slices.Equal(got, want) {
+		t.Errorf("translation = %v, want %v", got, want)
+	}
+}
+
 func TestUnmount_NonExistent(t *testing.T) {
 	dst := filepath.Join(t.TempDir(), "nonexistent")
 	// Unmount must handle non-existent destinations cleanly without panicking.

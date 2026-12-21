@@ -153,6 +153,7 @@ The `ActorTemplate` defines the code, environment, and state-management policies
 | `volumes` | `[]Volume` | Optional. Volumes the containers may mount, each a `durableDir`, an `image` read-only OCI image volume (`image.reference`, pinned by digest), an `external` CSI volume source (**Preview**, `ExternalVolumes` gate; see [CSI Volumes Guide](../guides/csi-volumes.md), including how non-root containers get write access), or a `systemInfo` volume (see [SystemInfo Volumes](#systeminfo-volumes)). A declared volume need not be mounted by any container. A `durableDir` is created `0777`, as Kubernetes creates an emptyDir, so a container running as any user can write it. A snapshot restores it with the mode it had, so the container's own chmod survives suspend and resume. |
 | `resources` | `*ResourceRequirements` | Required. Declares each actor's compute size via `limits`, which must set both `cpuMillicores` and `memoryBytes` — see [Sandbox Right-Sizing](#sandbox-right-sizing-resources). Immutable, like the rest of the template. |
 | `goldenEgressPolicy` | `EgressPolicyTemplate` | **Preview** (`GoldenEgressPolicy` gate). Optional egress policy for the golden actor during initialization. Requires at least one rule, using the same rule defaults and validation as `EgressPolicy`. See [Golden Egress Policy](#golden-egress-policy-goldenegresspolicy). |
+| `hostUsers` | `bool` | **Preview** (`UserNamespaces` gate). Optional, default `true`. `false` runs the containers in a user namespace, like the Kubernetes Pod field. See [User Namespaces](#user-namespaces-hostusers). |
 
 The sandbox runtime and its binaries (e.g. the gVisor `runsc` binary, or a microVM kernel/firmware/config) are configured on the [`WorkerPool`](#1-workerpool-the-physical-capacity) via its `sandboxClasses` and the cluster-scoped [`SandboxConfig`](#3-sandboxconfig-the-sandbox-itself) it resolves, rather than on the `ActorTemplate`. An `ActorTemplate` selects its `WorkerPool`s via `workerSelector` (AND'd with the actor's `worker_selector`). When an actor runs on a worker, the runtime it runs under is stamped onto the actor's assignment and snapshots (`sandboxRuntime`: the sandbox class and the runtime's compatibility version) so subsequent resumes prefer runtime-compatible workers.
 
@@ -342,8 +343,9 @@ Each entry in `containers` describes one process to run in the actor's sandbox.
 | `env` | `[]EnvVar` | Optional. Literal `value` entries. |
 | `wakeupProbe` | `WakeupProbe` | Optional. HTTP wakeup probe — see [Container Wakeup Probe](#container-wakeup-probe-wakeupprobe). |
 | `volumeMounts` | `[]VolumeMount` | Optional. Mounts a `volumes` entry (e.g. `durableDir`) into this container. |
-| `securityContext` | `SecurityContext` | Optional. Security settings for the container process — see [Container User](#container-user-securitycontextrunasuser) and [Container Capabilities](#container-capabilities-securitycontextcapabilities). |
+| `securityContext` | `SecurityContext` | Optional. Security settings for the container process — see [Container User](#container-user-securitycontextrunasuser), [Container Capabilities](#container-capabilities-securitycontextcapabilities) and [User Namespaces](#user-namespaces-hostusers) (`procMount`). |
 | `resources` | `ResourceRequirements` | Optional. Compute limits for this container (`limits.cpuMillicores` and `limits.memoryBytes`), enforced inside the actor's sandbox. See [Per-container limits](#per-container-limits). |
+| `devices` | `[]string` | **Preview** (`ContainerDevices` gate). Optional. `/dev/fuse` and `/dev/net/tun` — see [Container Devices](#container-devices-devices). |
 
 `command` and `args` resolve against the container image's `ENTRYPOINT`/`CMD` the same way [Kubernetes Pod `command`/`args`](https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/) resolve against `ENTRYPOINT`/`CMD`. If the resolved argv is empty — the image sets neither `ENTRYPOINT` nor `CMD`, and the container sets neither `command` nor `args` — `Run`/`Restore` fails.
 
@@ -401,6 +403,38 @@ A container running as root has that set as its effective capabilities. A contai
 - **Image files owned by other users.** Image files keep the owner their image's layers record, as under containerd. A container running as its image's `USER` can use what the image gave that user, for example after `RUN chown -R app:app /app` and `USER app`. A container running as root, because its image sets no `USER` or `USER root`, has no `DAC_OVERRIDE` by default. On a file or directory another user owns, it gets only what the permission bits grant to others. Add `DAC_OVERRIDE` if it reads or writes such files.
 
 The sandbox — gVisor or microVM — remains the isolation boundary; capabilities constrain the workload *inside* it.
+
+### User Namespaces (`hostUsers`)
+
+> [!IMPORTANT]
+> `hostUsers` and `securityContext.procMount` are a **preview** feature. Enable
+> the `UserNamespaces` gate on `ate-api-server` and send the preview header. See
+> [Preview Gates](preview-gates.md).
+
+`hostUsers: false` on the template and `securityContext.procMount` on a container mirror the Kubernetes fields of the same names, so a container can run its own containers, for example rootless Docker or rootless BuildKit:
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `hostUsers` | `bool` | Optional, default `true`. `false` gives each container a read-only `/sys/fs/cgroup` and allows `procMount: PROC_MOUNT_TYPE_UNMASKED`. |
+| `securityContext.procMount` | `ProcMountType` | Optional. `PROC_MOUNT_TYPE_DEFAULT` (unset) or `PROC_MOUNT_TYPE_UNMASKED`. `UNMASKED` masks no path of `/proc` and `/sys` and makes none read-only, so the container can mount a fresh `/proc` and `/sys` for its own containers. Rejected unless `hostUsers` is `false`: "`host_users` must be false to use `PROC_MOUNT_TYPE_UNMASKED`". |
+
+What `hostUsers: false` does depends on the sandbox class:
+
+- **microVM.** All of the actor's containers share one user namespace in the guest. Its user and group IDs 0 to 4294836223 map to the guest kernel's IDs from 65536 up, so root in a container has no capability over guest kernel settings such as `/proc/sys/kernel/core_pattern`; this is why an unmasked `/proc` is allowed only here. Files of the rootfs and volumes show the owners the host records: virtiofsd shifts their IDs by 65536. The mapping covers the subordinate ID ranges that images list in `/etc/subuid` and `/etc/subgid`, such as `100000:65536`. The pool's `SandboxConfig` must name a guest image whose kata-agent can create a container in a user namespace. The stock Kata 4.4.0 kata-agent cannot: it creates the PID namespace before the user namespace and fails with `EPERM`.
+- **gVisor.** The Sentry is already the actor's own kernel, with no host settings to protect, and runsc ignores masked and read-only paths. The containers keep the Sentry's IDs, and user namespaces created inside the actor work.
+
+Rootless Docker ran in both classes as user 1000 with `SETUID`, `SETGID` and `DAC_OVERRIDE` in `securityContext.capabilities.add`, `devices: ["/dev/net/tun", "/dev/fuse"]`, and an `/etc/subuid` range. On microVM, `newuidmap` and `newgidmap` must be built with shadow's capability support, which drops back to the caller's user before writing the map. Debian's build writes the map as root, and the guest kernel then requires `CAP_SYS_ADMIN`, which a container does not have. On gVisor, `dockerd` cannot turn on IP forwarding in its network namespace ([gvisor#1833](https://github.com/google/gvisor/issues/1833)), so start it under `rootlesskit` with `--bridge=none --iptables=false --ip-forward=false`, run its containers on host networking, and publish their ports through `rootlesskit`'s API.
+
+The scheduler places an actor with `hostUsers: false`, or with a container that sets `devices`, only on workers whose `ateworker` version declares support for the field (worker capabilities `user-namespaces-v1` and `container-devices-v1`). It does not check the microVM guest image.
+
+### Container Devices (`devices`)
+
+> [!IMPORTANT]
+> `devices` is a **preview** feature. Enable the `ContainerDevices` gate on
+> `ate-api-server` and send the preview header. See
+> [Preview Gates](preview-gates.md).
+
+`devices` lists devices of the actor's sandbox kernel to create in the container, each mode `0666`: `/dev/fuse` for FUSE file systems such as `fuse-overlayfs`, and `/dev/net/tun` for user-mode networking such as `slirp4netns`. They are devices of the guest kernel on microVM and of the Sentry on gVisor, not of the node. On gVisor both already exist in every container. Opening `/dev/net/tun` to create an interface still needs `NET_ADMIN` over a network namespace, which a container has only in one it created inside its own user namespace.
 
 ### Per-container limits
 

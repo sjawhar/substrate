@@ -26,7 +26,19 @@ import (
 	"go.ate.dev/substrate/internal/imagecache"
 	"go.ate.dev/substrate/internal/nodepath"
 	"go.ate.dev/substrate/internal/proto/ateworkerpb"
+	"go.ate.dev/substrate/internal/resources"
+	"k8s.io/apimachinery/pkg/util/sets"
 )
+
+// mustBuild returns Build(o), or fails.
+func mustBuild(t *testing.T, o Options) *specs.Spec {
+	t.Helper()
+	spec, err := Build(o)
+	if err != nil {
+		t.Fatalf("Build() = %v", err)
+	}
+	return spec
+}
 
 // mountFor returns the spec's only mount at destination dest, or fails.
 func mountFor(t *testing.T, spec *specs.Spec, dest string) specs.Mount {
@@ -46,7 +58,7 @@ func mountFor(t *testing.T, spec *specs.Spec, dest string) specs.Mount {
 // Build gives both runtimes the same system mounts, including tmpfs at
 // /dev/shm and /tmp.
 func TestBuild_SystemMounts(t *testing.T) {
-	spec := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
+	spec := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
 	want := []specs.Mount{
 		{Destination: "/proc", Type: "proc", Source: "proc", Options: []string{"nosuid", "noexec", "nodev"}},
 		{Destination: "/dev", Type: "tmpfs", Source: "tmpfs", Options: []string{"nosuid", "strictatime", "mode=755", "size=65536k"}},
@@ -69,7 +81,7 @@ func TestBuild_VolumeMounts(t *testing.T) {
 		sysInfoDir = "/node/actors/a/system-info"
 		bundle     = "/node/actors/a/bundles/app"
 	)
-	spec := Build(Options{
+	spec := mustBuild(t, Options{
 		ActorDirs: &ateworkerpb.ActorDirs{
 			OciBundleDir:              "/node/actors/a/bundles",
 			DurableDirVolumeMountsDir: durableDir,
@@ -118,7 +130,7 @@ func TestBuild_VolumeReplacesSystemMount(t *testing.T) {
 	const durableDir = "/node/actors/a/durable-dir"
 	for _, dest := range []string{"/dev/mqueue", "/dev/shm", "/tmp"} {
 		t.Run(dest, func(t *testing.T) {
-			spec := Build(Options{
+			spec := mustBuild(t, Options{
 				ActorDirs: &ateworkerpb.ActorDirs{DurableDirVolumeMountsDir: durableDir},
 				Container: &ateworkerpb.Container{
 					ContainerSpec:          &ateworkerpb.ContainerSpec{Args: []string{"/app"}},
@@ -140,7 +152,7 @@ func TestBuild_VolumeReplacesSystemMount(t *testing.T) {
 
 // The container joins the network namespace worker creates for the actor.
 func TestBuild_JoinsTheActorNetNS(t *testing.T) {
-	spec := Build(Options{ActorUID: "uid-a", Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
+	spec := mustBuild(t, Options{ActorUID: "uid-a", Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
 	i := slices.IndexFunc(spec.Linux.Namespaces, func(ns specs.LinuxNamespace) bool { return ns.Type == specs.NetworkNamespace })
 	if i < 0 {
 		t.Fatal("spec has no network namespace")
@@ -150,10 +162,100 @@ func TestBuild_JoinsTheActorNetNS(t *testing.T) {
 	}
 }
 
+// A container in the actor's user namespace gets a read-only cgroup mount on
+// both runtimes. On microVM it also gets a new user namespace whose IDs start
+// at UserNamespaceHostID, for users and groups alike. On gVisor it gets none:
+// runsc would apply it to its host-side processes only, and the actor would
+// then see its rootfs owned by the overflow ID.
+func TestUserNamespace(t *testing.T) {
+	userNS := func(spec *specs.Spec) bool {
+		return slices.ContainsFunc(spec.Linux.Namespaces, func(ns specs.LinuxNamespace) bool { return ns.Type == specs.UserNamespace }) ||
+			spec.Linux.UIDMappings != nil || spec.Linux.GIDMappings != nil
+	}
+	hasCgroupMount := func(spec *specs.Spec) bool {
+		return slices.ContainsFunc(spec.Mounts, func(m specs.Mount) bool {
+			return m.Destination == "/sys/fs/cgroup" && m.Type == "cgroup" && slices.Contains(m.Options, "ro")
+		})
+	}
+	ctr := &ateworkerpb.Container{Name: "app", ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}
+	mapping := []specs.LinuxIDMapping{{ContainerID: 0, HostID: 65536, Size: 4294836224}}
+	// The range ends at the largest valid ID: 4294967295 is (uid_t)-1.
+	if end := uint64(mapping[0].HostID) + uint64(mapping[0].Size); end > 4294967295 {
+		t.Errorf("mapping ends at host ID %d, past 4294967294", end-1)
+	}
+
+	for _, tc := range []struct {
+		name          string
+		userNamespace bool
+		shape         func(*specs.Spec) error
+		wantUserNS    bool
+	}{
+		{name: "microVM", shape: func(s *specs.Spec) error {
+			return ShapeMicroVM(s, MicroVMOptions{ActorDirs: parityActorDirs, ContainerName: "app"})
+		}},
+		{name: "microVM user namespace", userNamespace: true, wantUserNS: true, shape: func(s *specs.Spec) error {
+			return ShapeMicroVM(s, MicroVMOptions{ActorDirs: parityActorDirs, ContainerName: "app", UserNamespace: true})
+		}},
+		{name: "gVisor", shape: func(s *specs.Spec) error {
+			ShapeGVisor(s, GVisorOptions{ActorUID: testActorUID, ActorDirs: parityActorDirs, ContainerName: "app"})
+			return nil
+		}},
+		{name: "gVisor user namespace", userNamespace: true, shape: func(s *specs.Spec) error {
+			ShapeGVisor(s, GVisorOptions{ActorUID: testActorUID, ActorDirs: parityActorDirs, ContainerName: "app"})
+			return nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := mustBuild(t, Options{Container: ctr, UserNamespace: tc.userNamespace})
+			if err := tc.shape(spec); err != nil {
+				t.Fatalf("shaping the spec: %v", err)
+			}
+			if got := hasCgroupMount(spec); got != tc.userNamespace {
+				t.Errorf("read-only cgroup mount = %v, want %v; mounts %v", got, tc.userNamespace, spec.Mounts)
+			}
+			if got := userNS(spec); got != tc.wantUserNS {
+				t.Errorf("user namespace = %v, want %v; namespaces %v, uid mappings %v", got, tc.wantUserNS, spec.Linux.Namespaces, spec.Linux.UIDMappings)
+			}
+			if tc.wantUserNS && (!reflect.DeepEqual(spec.Linux.UIDMappings, mapping) || !reflect.DeepEqual(spec.Linux.GIDMappings, mapping)) {
+				t.Errorf("uid mappings %v, gid mappings %v; want %v for both", spec.Linux.UIDMappings, spec.Linux.GIDMappings, mapping)
+			}
+		})
+	}
+}
+
+// Each device the container asks for becomes a world-usable character device
+// owned by the container's root.
+func TestBuild_Devices(t *testing.T) {
+	spec := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{
+		Args:    []string{"/app"},
+		Devices: []string{"/dev/net/tun", "/dev/fuse"},
+	}}})
+	mode := os.FileMode(0o666)
+	var root uint32
+	want := []specs.LinuxDevice{
+		{Path: "/dev/net/tun", Type: "c", Major: 10, Minor: 200, FileMode: &mode, UID: &root, GID: &root},
+		{Path: "/dev/fuse", Type: "c", Major: 10, Minor: 229, FileMode: &mode, UID: &root, GID: &root},
+	}
+	if !reflect.DeepEqual(spec.Linux.Devices, want) {
+		t.Errorf("Devices =\n%+v\nwant\n%+v", spec.Linux.Devices, want)
+	}
+
+	if _, err := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}, Devices: []string{"/dev/kvm"}}}}); err == nil {
+		t.Error("Build() with /dev/kvm = nil error, want an error")
+	}
+}
+
+// Build knows every device the API admits.
+func TestSandboxDevicesMatchAllowedDevices(t *testing.T) {
+	if got, want := sets.KeySet(sandboxDevices), resources.AllowedDevices; !got.Equal(want) {
+		t.Errorf("sandboxDevices = %v, resources.AllowedDevices = %v; want the same paths", sets.List(got), sets.List(want))
+	}
+}
+
 // The resolved set lands in bounding, effective and permitted only.
 func TestBuild_Capabilities(t *testing.T) {
 	want := []string{"CAP_CHOWN", "CAP_KILL"}
-	spec := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}, Capabilities: want}}})
+	spec := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}, Capabilities: want}}})
 
 	caps := spec.Process.Capabilities
 	if caps == nil {
@@ -187,26 +289,26 @@ func TestBuild_Capabilities(t *testing.T) {
 func TestBuild_ProcessUser(t *testing.T) {
 	user := &ateworkerpb.ProcessUser{Uid: 65532, Gid: 65534, AdditionalGids: []uint32{44}}
 	want := specs.User{UID: 65532, GID: 65534, AdditionalGids: []uint32{44}}
-	if got := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}, User: user}}}).Process.User; !reflect.DeepEqual(got, want) {
+	if got := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}, User: user}}}).Process.User; !reflect.DeepEqual(got, want) {
 		t.Errorf("Process.User = %+v, want %+v", got, want)
 	}
-	if got := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}}).Process.User; !reflect.DeepEqual(got, specs.User{}) {
+	if got := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}}).Process.User; !reflect.DeepEqual(got, specs.User{}) {
 		t.Errorf("Process.User = %+v, want root", got)
 	}
 }
 
 func TestBuild_Cwd(t *testing.T) {
-	if got := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}, Cwd: "/work"}}}).Process.Cwd; got != "/work" {
+	if got := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}, Cwd: "/work"}}}).Process.Cwd; got != "/work" {
 		t.Errorf("Process.Cwd = %q, want /work", got)
 	}
-	if got := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}}).Process.Cwd; got != "/" {
+	if got := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}}).Process.Cwd; got != "/" {
 		t.Errorf("Process.Cwd = %q, want /", got)
 	}
 }
 
 // A container that declares no capabilities gets none.
 func TestBuild_NoCapabilities(t *testing.T) {
-	spec := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
+	spec := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
 
 	caps := spec.Process.Capabilities
 	if caps == nil {
@@ -230,7 +332,7 @@ func TestBuild_NoCapabilities(t *testing.T) {
 
 func TestSave(t *testing.T) {
 	bundle := t.TempDir()
-	want := Build(Options{ActorUID: "uid-a", Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
+	want := mustBuild(t, Options{ActorUID: "uid-a", Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
 	if err := Save(bundle, want); err != nil {
 		t.Fatalf("Save() = %v", err)
 	}
@@ -308,14 +410,14 @@ func TestOCIResources_NegativeIsUnset(t *testing.T) {
 
 // A container without limits carries no linux.resources at all.
 func TestBuild_NoResourcesLeavesLinuxUntouched(t *testing.T) {
-	spec := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
+	spec := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}}}})
 	if spec.Linux.Resources != nil {
 		t.Errorf("Linux.Resources = %v, want nil when no limits are declared", spec.Linux.Resources)
 	}
 }
 
 func TestBuild_ResourcesApplied(t *testing.T) {
-	spec := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{
+	spec := mustBuild(t, Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{
 		Args:      []string{"/app"},
 		Resources: &ateworkerpb.ResourceRequirements{Limits: &ateworkerpb.Resources{MemoryBytes: 67108864}},
 	}}})

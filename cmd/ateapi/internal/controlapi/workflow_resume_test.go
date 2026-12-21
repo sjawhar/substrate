@@ -4160,6 +4160,46 @@ func TestAssignWorkerAttempt_RequiredCapabilities(t *testing.T) {
 	})
 }
 
+// An actor whose template sets host_users: false, or gives a container
+// devices, runs only on a worker that declares support for that field, whether
+// it cold-boots or restores, and its snapshot's own requirements still apply.
+func TestSchedulingConstraints_UserNamespacesAndDevices(t *testing.T) {
+	const token = resources.UserNamespacesCapability
+	const devToken = resources.ContainerDevicesCapability
+	for _, tt := range []struct {
+		name      string
+		hostUsers *bool
+		devices   []string
+		snapCaps  []string
+		supported []string
+		want      bool
+	}{
+		{name: "host users on a worker without the capability", want: true},
+		{name: "host_users true on a worker without the capability", hostUsers: proto.Bool(true), want: true},
+		{name: "user namespace on a worker without the capability", hostUsers: proto.Bool(false), want: false},
+		{name: "user namespace on a capable worker", hostUsers: proto.Bool(false), supported: []string{token}, want: true},
+		{name: "restore keeps the snapshot's requirement", hostUsers: proto.Bool(false), snapCaps: []string{"cap-a-v1"}, supported: []string{token}, want: false},
+		{name: "restore on a worker with both", hostUsers: proto.Bool(false), snapCaps: []string{"cap-a-v1"}, supported: []string{"cap-a-v1", token}, want: true},
+		{name: "devices on a worker without the capability", devices: []string{"/dev/fuse"}, want: false},
+		{name: "devices on a capable worker", devices: []string{"/dev/fuse"}, supported: []string{devToken}, want: true},
+		{name: "devices and user namespace need both", hostUsers: proto.Bool(false), devices: []string{"/dev/fuse"}, supported: []string{token}, want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			actor := &ateapi.Actor{Status: &ateapi.ActorStatus{}}
+			if tt.snapCaps != nil {
+				snap := durableMemorySnapshot(t, testSandboxRuntime())
+				snap.Capabilities = &ateapi.SnapshotCapabilities{Required: tt.snapCaps}
+				actor.Status.Snapshots = []*ateapi.Snapshot{snap}
+			}
+			tmpl := &ateapi.ActorTemplate{HostUsers: tt.hostUsers, Containers: []*ateapi.Container{{Name: "main"}, {Name: "side", Devices: tt.devices}}}
+			c := schedulingConstraints(actor, tmpl)
+			if got := c.RequiredCapabilities.SatisfiedBy(tt.supported); got != tt.want {
+				t.Errorf("requirement satisfied by %v = %v, want %v", tt.supported, got, tt.want)
+			}
+		})
+	}
+}
+
 type staticFleet []*ateapi.Worker
 
 func (f staticFleet) Workers() ([]*ateapi.Worker, error) { return f, nil }

@@ -32,7 +32,8 @@ const DefaultCPUPeriodUS = 100000
 // config.json is lowercase.
 //
 // Only the fields the kata-agent needs to create + start a container are mapped
-// (process, root, mounts, linux namespaces/resources/cgroup/masked+readonly paths).
+// (process, root, mounts, linux namespaces/ID mappings/devices/resources/cgroup/
+// masked+readonly paths).
 // The container rootfs is provided out-of-band as storages; the caller sets the
 // returned spec's Root.Path to the overlay mount point.
 func SpecToAgentPB(s *specs.Spec) *agentpb.Spec {
@@ -112,6 +113,21 @@ func SpecToAgentPB(s *specs.Spec) *agentpb.Spec {
 			}
 			l.Namespaces = append(l.Namespaces, &agentpb.LinuxNamespace{Type: string(ns.Type)})
 		}
+		l.UIDMappings = idMappingsToAgentPB(s.Linux.UIDMappings)
+		l.GIDMappings = idMappingsToAgentPB(s.Linux.GIDMappings)
+		for _, d := range s.Linux.Devices {
+			ld := &agentpb.LinuxDevice{Path: d.Path, Type: d.Type, Major: d.Major, Minor: d.Minor}
+			if d.FileMode != nil {
+				ld.FileMode = uint32(*d.FileMode)
+			}
+			if d.UID != nil {
+				ld.UID = *d.UID
+			}
+			if d.GID != nil {
+				ld.GID = *d.GID
+			}
+			l.Devices = append(l.Devices, ld)
+		}
 		if r := s.Linux.Resources; r != nil {
 			res := &agentpb.LinuxResources{}
 			for _, d := range r.Devices {
@@ -155,5 +171,14 @@ func SpecToAgentPB(s *specs.Spec) *agentpb.Spec {
 		out.Linux = l
 	}
 
+	return out
+}
+
+// idMappingsToAgentPB converts OCI ID mappings to the agent's form.
+func idMappingsToAgentPB(in []specs.LinuxIDMapping) []*agentpb.LinuxIDMapping {
+	var out []*agentpb.LinuxIDMapping
+	for _, m := range in {
+		out = append(out, &agentpb.LinuxIDMapping{HostID: m.HostID, ContainerID: m.ContainerID, Size: m.Size})
+	}
 	return out
 }

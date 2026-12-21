@@ -1414,6 +1414,18 @@ func TestValidateWorkloadSpec(t *testing.T) {
 			s.Containers[1].VolumeMounts = []*ateletpb.VolumeMount{{Name: "data", MountPath: "/data"}, {Name: "ghost", MountPath: "/ghost"}}
 		}),
 		want: field.ErrorList{field.Invalid(field.NewPath("containers").Index(1).Child("volume_mounts").Index(1).Child("name"), nil, "")},
+	}, {
+		name: "unmasked proc in a user namespace",
+		obj: valid(func(s *ateletpb.WorkloadSpec) {
+			s.UserNamespace = true
+			s.Containers[1].SecurityContext = &ateletpb.SecurityContext{ProcMount: ateletpb.ProcMountType_PROC_MOUNT_TYPE_UNMASKED}
+		}),
+	}, {
+		name: "unmasked proc without a user namespace",
+		obj: valid(func(s *ateletpb.WorkloadSpec) {
+			s.Containers[1].SecurityContext = &ateletpb.SecurityContext{ProcMount: ateletpb.ProcMountType_PROC_MOUNT_TYPE_UNMASKED}
+		}),
+		want: field.ErrorList{field.Invalid(field.NewPath("containers").Index(1).Child("security_context", "proc_mount"), nil, "")},
 	}}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1991,6 +2003,24 @@ func TestValidateContainer(t *testing.T) {
 				c.SecurityContext = &ateletpb.SecurityContext{RunAsUser: proto.Int32(1000)}
 			}),
 			want: field.ErrorList{field.Required(field.NewPath("security_context", "run_as_group"), "").WithOrigin("dependentRequired")},
+		}, {
+			name: "proc_mount above the enum",
+			obj:  valid(func(c *ateletpb.Container) { c.SecurityContext = &ateletpb.SecurityContext{ProcMount: 3} }),
+			want: field.ErrorList{field.Invalid(field.NewPath("security_context", "proc_mount"), nil, "").WithOrigin("maximum")},
+		},
+
+		// Devices.
+		{
+			name: "valid devices",
+			obj:  valid(func(c *ateletpb.Container) { c.Devices = []string{"/dev/net/tun", "/dev/fuse"} }),
+		}, {
+			name: "devices: unknown device rejected",
+			obj:  valid(func(c *ateletpb.Container) { c.Devices = []string{"/dev/kvm"} }),
+			want: field.ErrorList{field.NotSupported[string](field.NewPath("devices").Index(0), nil, nil)},
+		}, {
+			name: "devices: duplicate rejected by the set",
+			obj:  valid(func(c *ateletpb.Container) { c.Devices = []string{"/dev/fuse", "/dev/fuse"} }),
+			want: field.ErrorList{field.Duplicate(field.NewPath("devices").Index(1), nil)},
 		},
 
 		// Resources.
