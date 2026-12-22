@@ -279,6 +279,7 @@ mod tests {
       ports: vec![443],
       any_port: false,
       has_effects: false,
+      allow_private_addresses: false,
     }]))
   }
 
@@ -305,6 +306,7 @@ mod tests {
       ports: vec![443],
       any_port: false,
       has_effects: false,
+      allow_private_addresses: false,
     }]);
     colliding.hash = canon1.hash;
     assert_eq!(store.intern(Rc::new(colliding)), Err(HashCollision));

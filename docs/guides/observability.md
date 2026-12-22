@@ -619,6 +619,7 @@ kubectl ate create egress-policy <actor-name> -a <atespace> -f - <<'EOF'
 rules:
 - http:
     hostnames: ["opentelemetry-collector.otel-system.svc"]
+    privateAddresses: PRIVATE_ADDRESSES_ALLOW
     ports:
       numbers: [4317, 4318]
 EOF

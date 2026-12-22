@@ -15,11 +15,13 @@
 package egresspolicy
 
 import (
+	"encoding/json"
 	"net/netip"
 	"slices"
 	"testing"
 
 	"go.ate.dev/substrate/api/ateapi/v1"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func httpRule(patterns ...string) *ateapi.EgressRule {
@@ -466,6 +468,41 @@ func TestEvaluateRequest(t *testing.T) {
 
 func httpsRuleOnPorts(ports *ateapi.Ports, patterns ...string) *ateapi.EgressRule {
 	return &ateapi.EgressRule{Https: &ateapi.HttpsRule{Hostnames: patterns, Ports: ports}}
+}
+
+func TestPolicyRulesExportPrivateOptIn(t *testing.T) {
+	p := new(ateapi.EgressPolicy)
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal([]byte(`{
+		"rules":[
+			{"http":{"hostnames":["plain.example.com"],"privateAddresses":2}},
+			{"https":{"hostnames":["tls.example.com"],"privateAddresses":2}},
+			{"tlsPassthrough":{"hostnames":["raw.example.com"],"ports":{"numbers":[443]},"privateAddresses":2}},
+			{"http":{"hostnames":["*"]}}
+		]
+	}`), p); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(mustCompile(t, p).Rules())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rules []struct {
+		Pattern string `json:"pattern"`
+		Allow   bool   `json:"allow_private_addresses"`
+	}
+	if err := json.Unmarshal(data, &rules); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"plain.example.com": true, "tls.example.com": true, "raw.example.com": true, "*": false}
+	if len(rules) != len(want) {
+		t.Fatalf("rules = %s, want %d rules", data, len(want))
+	}
+	for _, rule := range rules {
+		if allow, ok := want[rule.Pattern]; !ok || allow != rule.Allow {
+			t.Errorf("unexpected private opt-in for pattern %q: %t", rule.Pattern, rule.Allow)
+		}
+		delete(want, rule.Pattern)
+	}
 }
 
 func TestPolicyRules(t *testing.T) {

@@ -60,7 +60,7 @@ func TestActorEgressWebSocket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("splitting origin address %q: %v", address, err)
 	}
-	actorName, router, actorRef := prepareEgressWebSocketActor(t, ctx, "ws", e2e.EgressAllowHTTP(host))
+	actorName, router, actorRef := prepareEgressWebSocketActor(t, ctx, "ws", e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTP(host)))
 	since := metav1.NewTime(time.Now().Add(-time.Minute))
 	assertEgressWebSocket(t, ctx, router, actorRef, "ws://"+address+"/ws", false)
 	assertProtocolGateway(t, ctx, since, actorName, target.Address())
@@ -85,7 +85,7 @@ func TestActorEgressSecureWebSocket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("splitting origin address %q: %v", address, err)
 	}
-	actorName, router, actorRef := prepareEgressWebSocketActor(t, ctx, "wss", e2e.EgressAllowHTTPS(host))
+	actorName, router, actorRef := prepareEgressWebSocketActor(t, ctx, "wss", e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTPS(host)))
 	since := metav1.NewTime(time.Now().Add(-time.Minute))
 	assertEgressWebSocket(t, ctx, router, actorRef, "wss://"+address+"/ws", true)
 	assertProtocolGateway(t, ctx, since, actorName, target.TLSAddress())

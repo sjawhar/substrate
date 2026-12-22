@@ -17,11 +17,13 @@ package steps
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -315,6 +317,9 @@ func (e *Env) renderAtenetEgressManifest(ctx context.Context, providers []config
 		if general {
 			return nil, fmt.Errorf("internal: additional ext_proc filter reached rendering with dataplane %s", config.RouterAgentgateway)
 		}
+		if len(e.Cfg.EgressDeniedAddressRanges) != 0 {
+			return nil, errors.New("agentgateway does not implement gateway address denies")
+		}
 		raw, err := e.render(e.Cfg.Path(installDir + "/agentgateway-egress"))
 		if err != nil {
 			return nil, err
@@ -363,6 +368,10 @@ func (e *Env) renderAtenetEgressManifest(ctx context.Context, providers []config
 		return nil, err
 	}
 	raw = e.patchEnvoyDataplaneImage(raw, imageReference)
+	raw, err = patchEgressDeniedAddressRanges(raw, e.Cfg.EgressDeniedAddressRanges)
+	if err != nil {
+		return nil, err
+	}
 	if e.Cfg.EgressUpstreamCABundle.ConfigMap != "" {
 		raw, err = patchAtenetEgressUpstreamCABundle(raw, e.Cfg.EgressUpstreamCABundle)
 		if err != nil {
@@ -386,6 +395,46 @@ func (e *Env) renderAtenetEgressManifest(ctx context.Context, providers []config
 		return nil, err
 	}
 	return e.ResolveManifestBytes(ctx, rendered)
+}
+
+func patchEgressDeniedAddressRanges(raw []byte, ranges []netip.Prefix) ([]byte, error) {
+	const marker = "#ATE_EGRESS_DENIED_ADDRESS_RANGES"
+	if bytes.Count(raw, []byte(marker)) != 2 {
+		return nil, errors.New("expected a denied-address marker in each Envoy DNS cache")
+	}
+	nat64 := netip.MustParsePrefix("64:ff9b::/96")
+	replaceMarker := func(indentation string) []byte {
+		var entries strings.Builder
+		for _, p := range ranges {
+			addr, bits := p.Addr(), p.Bits()
+			// A deny for a translated address must also cover the same IPv4
+			// destination when the gateway receives a native A record.
+			if bits >= 96 && (addr.Is4In6() || nat64.Contains(addr)) {
+				wire := addr.As16()
+				addr, bits = netip.AddrFrom4([4]byte(wire[12:])), bits-96
+			}
+			fmt.Fprintf(&entries, "%s- { address_prefix: %q, prefix_len: %d }\n", indentation, addr, bits)
+			if addr.Is4() {
+				fmt.Fprintf(&entries, "%s- { address_prefix: \"::ffff:%s\", prefix_len: %d }\n", indentation, addr, 96+bits)
+				fmt.Fprintf(&entries, "%s- { address_prefix: \"64:ff9b::%s\", prefix_len: %d }\n", indentation, addr, 96+bits)
+			}
+		}
+		return []byte(strings.TrimSuffix(entries.String(), "\n"))
+	}
+	for _, indent := range []string{strings.Repeat(" ", 40), strings.Repeat(" ", 34)} {
+		line := []byte(indent + marker)
+		if !bytes.Contains(raw, line) {
+			return nil, errors.New("unexpected indentation of Envoy denied-address marker")
+		}
+		raw = bytes.Replace(raw, line, replaceMarker(indent), 1)
+	}
+	// The Deployment must restart if a deny is added or removed.
+	sum := sha256.Sum256(replaceMarker(""))
+	const hashMarker = "${ATE_DENIED_ADDRESS_RANGES_HASH}"
+	if bytes.Count(raw, []byte(hashMarker)) != 2 {
+		return nil, errors.New("expected a deny hash marker in the Envoy bootstrap and pod template")
+	}
+	return bytes.ReplaceAll(raw, []byte(hashMarker), fmt.Appendf(nil, "%x", sum)), nil
 }
 
 // patchAtenetEgressPEPCacheTTL updates envoy_substrate_egress_pep's

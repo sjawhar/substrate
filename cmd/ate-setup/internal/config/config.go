@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -238,6 +239,9 @@ type Config struct {
 	// EgressPEPCacheTTLSet records whether EgressPEPCacheTTL was explicitly
 	// supplied rather than left at the zero value of a struct literal.
 	EgressPEPCacheTTLSet bool
+
+	// EgressDeniedAddressRanges are refused even by Envoy's private routes.
+	EgressDeniedAddressRanges []netip.Prefix
 
 	// ClusterSize is the footprint profile (ATE_INSTALL_CLUSTER_SIZE): size0
 	// or size10.
