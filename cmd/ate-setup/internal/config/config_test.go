@@ -32,14 +32,7 @@ import (
 	"go.ate.dev/substrate/internal/preview"
 )
 
-// loadEnv isolates Load from the ambient environment.
-//
-// Load deliberately reads the developer's environment, so a test that sets only
-// what it cares about is at the mercy of whatever the shell or CI job happens
-// to export: an ambient PROJECT_ID or ATE_ATENET_DATAPLANE quietly changes the
-// result. Every variable Load consults is blanked here -- empty reads as unset,
-// which is what these tests mean by "not configured" -- and NO_DEV_ENV keeps
-// .ate-dev-env.sh out of it. Tests then set back only what they exercise.
+// loadEnv prevents a developer's settings from changing which source a test exercises.
 func loadEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("NO_DEV_ENV", "1")
@@ -65,6 +58,7 @@ func loadEnv(t *testing.T) {
 		"ATE_DEFAULT_EGRESS_GATEWAY_ADDRESS",
 		"ATE_EGRESS_GATEWAY_EXTRA_SPIFFE_IDS",
 		"ATE_EGRESS_PEP_CACHE_TTL",
+		"ATE_EGRESS_REPLICAS",
 		"ATE_EGRESS_UPSTREAM_CA_BUNDLE_CONFIGMAP",
 		"ATE_IMAGE_REPO",
 		"ATE_IMAGE_TAG",

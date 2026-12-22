@@ -34,6 +34,7 @@ import (
 
 	"go.ate.dev/substrate/cmd/ate-setup/internal/config"
 	"go.ate.dev/substrate/cmd/ate-setup/internal/images"
+	"go.ate.dev/substrate/cmd/ate-setup/internal/kube"
 	"go.ate.dev/substrate/cmd/ate-setup/internal/kustomize"
 	"go.ate.dev/substrate/cmd/ate-setup/internal/log"
 )
@@ -304,6 +305,8 @@ func (e *Env) atenetEgressManifestPath() string {
 	return e.Cfg.Manifest("atenet-egress.yaml")
 }
 
+const atenetEgressBudgetManifest = "atenet-egress-pdb.yaml"
+
 // renderAtenetEgressManifest produces the atenet egress manifest.
 func (e *Env) renderAtenetEgressManifest(ctx context.Context, providers []config.CredentialProvider) ([]byte, error) {
 	general := e.Cfg.AdditionalEgressExtprocService != ""
@@ -337,7 +340,7 @@ func (e *Env) renderAtenetEgressManifest(ctx context.Context, providers []config
 		if err != nil {
 			return nil, err
 		}
-		return e.ResolveManifestBytes(ctx, raw)
+		return e.resolveAtenetEgressManifest(ctx, raw)
 	}
 
 	imageReference, err := e.dockerfileImage(ctx, images.EnvoyDataplane)
@@ -385,7 +388,47 @@ func (e *Env) renderAtenetEgressManifest(ctx context.Context, providers []config
 	if err != nil {
 		return nil, err
 	}
-	return e.ResolveManifestBytes(ctx, rendered)
+	return e.resolveAtenetEgressManifest(ctx, rendered)
+}
+
+func (e *Env) resolveAtenetEgressManifest(ctx context.Context, raw []byte) ([]byte, error) {
+	if e.Cfg.EgressReplicas > 1 && !e.Cfg.NoAtenetEgress {
+		patches := fmt.Sprintf(`  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: atenet-egress
+      namespace: ate-system
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: %d
+`, e.Cfg.EgressReplicas)
+		// The cordon overlay already spreads each workload within its node pool.
+		if !e.Cfg.CordonSystemInfraComponents {
+			patches += `      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: atenet-egress
+`
+		}
+		var err error
+		raw, err = kustomizePatches(raw, patches)
+		if err != nil {
+			return nil, err
+		}
+		budget, err := os.ReadFile(e.Cfg.Manifest(atenetEgressBudgetManifest))
+		if err != nil {
+			return nil, err
+		}
+		raw = append(append(raw, "\n---\n"...), budget...)
+	}
+	return e.ResolveManifestBytes(ctx, raw)
 }
 
 // patchAtenetEgressPEPCacheTTL updates envoy_substrate_egress_pep's
@@ -828,6 +871,15 @@ func (e *Env) applyAtenetEgress(ctx context.Context, providers []config.Credenti
 
 	if err := e.Kube.ApplyBytes(ctx, manifests); err != nil {
 		return err
+	}
+	if e.Cfg.EgressReplicas <= 1 {
+		budget, err := kube.LoadPath(e.Cfg.Manifest(atenetEgressBudgetManifest))
+		if err != nil {
+			return err
+		}
+		if err := e.Kube.DeleteApplied(ctx, budget); err != nil {
+			return err
+		}
 	}
 
 	if running && (e.Cfg.AdditionalEgressExtprocService != "" || len(providers) > 0 || e.Cfg.EgressPEPCacheTTLSet) {

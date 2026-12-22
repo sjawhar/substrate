@@ -7,3 +7,4 @@ The user-visible changes to the `substrate` chart: values, defaults, rendered ob
 ### Added
 
 - The first version of the chart, as a preview for new installs only.
+- When `atenetEgress.replicas` exceeds one, spread the gateway pods across nodes when possible and allow at most one pod to be unavailable during voluntary evictions.

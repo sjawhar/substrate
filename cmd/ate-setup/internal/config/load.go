@@ -16,6 +16,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -208,6 +209,12 @@ func buildConfig(root string, env map[string]string, r *Resolved) (*Config, erro
 		return nil, &InvalidError{Value: v, Want: "a non-negative whole number of seconds (e.g. 0s, 5s)"}
 	}
 
+	egressReplicas := r.Int("atenet.egress.replicas")
+	if egressReplicas < 1 || egressReplicas > math.MaxInt32 {
+		v, _ := r.Value("atenet.egress.replicas")
+		return nil, &InvalidError{Value: v, Want: "an integer from 1 to 2147483647"}
+	}
+
 	kubeconfig, kubeconfigEnv := splitKubeconfig(r)
 
 	// One configured connection serves both pools; both empty selects the
@@ -290,6 +297,7 @@ func buildConfig(root string, env map[string]string, r *Resolved) (*Config, erro
 		EnvoyConcurrency:               envoyConcurrency,
 		EgressPEPCacheTTL:              egressPEPCacheTTL,
 		EgressPEPCacheTTLSet:           r.Supplied("atenet.egress.pepCacheTTL"),
+		EgressReplicas:                 egressReplicas,
 		ClusterSize:                    r.String("clusterSize"),
 		CordonSystemInfraComponents:    r.Bool("cordonSystemInfraComponents"),
 		FakeDataPlane:                  r.Bool("fakeDataPlane.enabled"),

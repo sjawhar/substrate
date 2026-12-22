@@ -175,6 +175,11 @@ var Registry = []Setting{
 		Usage: "Local policy cache TTL for Envoy's egress PEP filter in whole seconds; 0s disables local caching",
 	},
 	{
+		Key: "atenet.egress.replicas", Env: "ATE_EGRESS_REPLICAS",
+		Flag: "egress-replicas", Kind: KindInt, Default: "1",
+		Usage: "Number of egress gateway replicas",
+	},
+	{
 		Key: "atenet.router.skip", Env: "ATE_INSTALL_NO_ATENET_ROUTER", Flag: "no-atenet-router",
 		Kind: KindBool, Default: "false",
 		Usage: "Do not install atenet-router, and delete one that ate-setup installed",

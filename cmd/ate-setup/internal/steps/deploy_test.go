@@ -417,6 +417,7 @@ func TestRemoveSkippedGateways(t *testing.T) {
 	egress := []string{
 		"ConfigMap/atenet-egress", "ConfigMap/atenet-egress-agentgateway-substrate-config",
 		"Deployment/atenet-egress", "Service/atenet-egress", "ServiceAccount/atenet-egress",
+		"PodDisruptionBudget/atenet-egress",
 	}
 	bundledProvider := []string{
 		"ClusterRole/k8s-credential-provider-secret-reader", "ClusterRoleBinding/k8s-credential-provider-secret-reader",
@@ -442,6 +443,13 @@ func TestRemoveSkippedGateways(t *testing.T) {
 		}
 		installed = append(installed, objs...)
 	}
+	budget := &unstructured.Unstructured{}
+	budget.SetAPIVersion("policy/v1")
+	budget.SetKind("PodDisruptionBudget")
+	budget.SetNamespace(NamespaceAteSystem)
+	budget.SetName("atenet-egress")
+	budget.Object["spec"] = map[string]any{"maxUnavailable": int64(1)}
+	installed = append(installed, budget)
 	pool := &unstructured.Unstructured{}
 	pool.SetAPIVersion("v1")
 	pool.SetKind("Secret")

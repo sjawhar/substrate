@@ -25,14 +25,17 @@ import (
 	"maps"
 	"math/big"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/spf13/pflag"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -1543,6 +1546,119 @@ func TestRenderAtenetEgressManifestPrebuilt(t *testing.T) {
 	}
 }
 
+func TestRenderAtenetEgressReplicas(t *testing.T) {
+	src := images.Source{Repo: "example.com/substrate", Tag: "v1.2.3"}
+	for _, tc := range []struct {
+		name, dataplane, env, file, flag string
+		cordon                           bool
+		want                             int32
+	}{
+		{name: "default", dataplane: config.RouterEnvoy, want: 1},
+		{name: "explicit one", dataplane: config.RouterEnvoy, flag: "1", want: 1},
+		{name: "environment", dataplane: config.RouterEnvoy, env: "3", want: 3},
+		{name: "file over env with cordon overlay", dataplane: config.RouterEnvoy, env: "2", file: "3", cordon: true, want: 3},
+		{name: "flag over file on agentgateway", dataplane: config.RouterAgentgateway, file: "3", flag: "4", want: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("ATE_EGRESS_REPLICAS", tc.env)
+			if tc.env == "" {
+				if err := os.Unsetenv("ATE_EGRESS_REPLICAS"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv(config.ConfigPathEnv, "")
+			opts := config.LoadOptions{NoDevEnv: true}
+			if tc.file != "" {
+				opts.ConfigPath = filepath.Join(t.TempDir(), "install.yaml")
+				body := "apiVersion: " + config.FileAPIVersion + "\nkind: " + config.FileKind +
+					"\natenet:\n  egress:\n    replicas: " + tc.file + "\n"
+				if err := os.WriteFile(opts.ConfigPath, []byte(body), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			flags := pflag.NewFlagSet("ate-setup", pflag.ContinueOnError)
+			config.BindFlags(flags)
+			if err := flags.Set("atenet-dataplane", tc.dataplane); err != nil {
+				t.Fatal(err)
+			}
+			if tc.flag != "" {
+				if err := flags.Set("egress-replicas", tc.flag); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.cordon {
+				if err := flags.Set("cordon-system-infra-components", "true"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg, err := config.LoadFlags(flags, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Images = src
+			e := &Env{
+				Cfg: cfg,
+				resolver: images.NewPrebuilt(src, func(context.Context, string) (string, error) {
+					return "sha256:" + strings.Repeat("2", 64), nil
+				}),
+			}
+			out, err := e.renderAtenetEgressManifest(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			objs, err := kube.DecodeManifestBytes(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := findObject(objs, "Deployment", "atenet-egress")
+			if d == nil {
+				t.Fatal("no atenet-egress Deployment")
+			}
+			var deployment appsv1.Deployment
+			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(d.Object, &deployment); err != nil {
+				t.Fatal(err)
+			}
+			if deployment.Spec.Replicas == nil {
+				t.Fatal("Deployment has no replica count")
+			}
+			if got := *deployment.Spec.Replicas; got != tc.want {
+				t.Errorf("Deployment replicas = %d, want %d", got, tc.want)
+			}
+			budget := findObject(objs, "PodDisruptionBudget", "atenet-egress")
+			spread := deployment.Spec.Template.Spec.TopologySpreadConstraints
+			if tc.want == 1 {
+				if budget != nil || len(spread) != 0 {
+					t.Fatalf("single replica got a budget or topology spread: %v, %v", budget, spread)
+				}
+				return
+			}
+			if len(spread) != 1 || spread[0].MaxSkew != 1 ||
+				spread[0].TopologyKey != "kubernetes.io/hostname" || spread[0].WhenUnsatisfiable != corev1.ScheduleAnyway {
+				t.Fatalf("topology spread = %+v, want one best-effort hostname rule", spread)
+			}
+			if tc.cordon && (spread[0].LabelSelector == nil ||
+				spread[0].LabelSelector.MatchLabels["ate.dev/workloadType"] != "ate-system-infra" ||
+				!slices.Equal(spread[0].MatchLabelKeys, []string{"app"})) {
+				t.Errorf("topology spread lost the cordon overlay selector: %+v", spread[0])
+			}
+			if budget == nil {
+				t.Fatal("no atenet-egress PodDisruptionBudget")
+			}
+			var pdb policyv1.PodDisruptionBudget
+			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(budget.Object, &pdb); err != nil {
+				t.Fatal(err)
+			}
+			if got := pdb.Spec.MaxUnavailable; got == nil || got.StrVal != "" || got.IntVal != 1 {
+				t.Errorf("budget maxUnavailable = %v, want integer 1", got)
+			}
+			if pdb.Spec.Selector == nil || !maps.Equal(pdb.Spec.Selector.MatchLabels, deployment.Spec.Selector.MatchLabels) || pdb.Namespace != deployment.Namespace {
+				t.Errorf("budget targets %s/%v, want Deployment namespace and selector %s/%v",
+					pdb.Namespace, pdb.Spec.Selector, deployment.Namespace, deployment.Spec.Selector)
+			}
+		})
+	}
+}
+
 // Each render drops a skipped gateway itself, before it resolves images, so
 // the deploy applies no object of that gateway and asks for no image of it.
 func TestRenderSkippedGateways(t *testing.T) {
@@ -1712,6 +1828,7 @@ func TestApplyAtenetEgressRestartsOnPEPCacheTTL(t *testing.T) {
 						{Name: "deployments", Kind: "Deployment", Namespaced: true},
 					},
 				},
+				{GroupVersion: "policy/v1", APIResources: []metav1.APIResource{{Name: "poddisruptionbudgets", Kind: "PodDisruptionBudget", Namespaced: true}}},
 			}
 			dc := dynamicfake.NewSimpleDynamicClient(clientgoscheme.Scheme)
 			dc.PrependReactor("patch", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
@@ -1735,6 +1852,39 @@ func TestApplyAtenetEgressRestartsOnPEPCacheTTL(t *testing.T) {
 			}
 			if got := restartedAt(t, e, "deployment", "atenet-egress"); got != tc.wantRestart {
 				t.Errorf("restartedAt(atenet-egress) = %v, want %v", got, tc.wantRestart)
+			}
+		})
+	}
+}
+
+func TestApplyAtenetEgressRemovesOnlyItsBudgetAtOneReplica(t *testing.T) {
+	src := images.Source{Repo: "example.com/substrate", Tag: "v1.2.3"}
+	for _, manager := range []string{kube.FieldManager, "helm"} {
+		t.Run(manager, func(t *testing.T) {
+			budget := &policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{
+				Namespace: NamespaceAteSystem,
+				Name:      "atenet-egress",
+				ManagedFields: []metav1.ManagedFieldsEntry{{
+					Manager: manager, Operation: metav1.ManagedFieldsOperationApply,
+				}},
+			}}
+			k, dc := fakeDeleteKube(t, nil, []runtime.Object{budget})
+			dc.PrependReactor("patch", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, nil
+			})
+			e := &Env{
+				Cfg:  &config.Config{Root: repoRoot(t), Router: config.RouterEnvoy, Images: src},
+				Kube: k,
+				resolver: images.NewPrebuilt(src, func(context.Context, string) (string, error) {
+					return "sha256:" + strings.Repeat("2", 64), nil
+				}),
+			}
+			if err := e.applyAtenetEgress(t.Context(), nil); err != nil {
+				t.Fatal(err)
+			}
+			got, err := k.Exists(t.Context(), policyv1.SchemeGroupVersion.WithKind("PodDisruptionBudget"), budget.Namespace, budget.Name)
+			if want := manager != kube.FieldManager; err != nil || got != want {
+				t.Errorf("budget exists = %v, error = %v, want exists = %v", got, err, want)
 			}
 		})
 	}
@@ -2246,6 +2396,7 @@ func fakeDeleteKube(t *testing.T, typed []runtime.Object, dyn []runtime.Object) 
 			{Name: "secrets", Kind: "Secret", Namespaced: true},
 		}},
 		{GroupVersion: "apps/v1", APIResources: []metav1.APIResource{{Name: "deployments", Kind: "Deployment", Namespaced: true}}},
+		{GroupVersion: "policy/v1", APIResources: []metav1.APIResource{{Name: "poddisruptionbudgets", Kind: "PodDisruptionBudget", Namespaced: true}}},
 		{GroupVersion: "apiextensions.k8s.io/v1", APIResources: []metav1.APIResource{{Name: "customresourcedefinitions", Kind: "CustomResourceDefinition"}}},
 		{GroupVersion: "networking.k8s.io/v1", APIResources: []metav1.APIResource{{Name: "networkpolicies", Kind: "NetworkPolicy", Namespaced: true}}},
 		{GroupVersion: "rbac.authorization.k8s.io/v1", APIResources: []metav1.APIResource{

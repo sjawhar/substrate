@@ -239,6 +239,8 @@ type Config struct {
 	// supplied rather than left at the zero value of a struct literal.
 	EgressPEPCacheTTLSet bool
 
+	EgressReplicas int
+
 	// ClusterSize is the footprint profile (ATE_INSTALL_CLUSTER_SIZE): size0
 	// or size10.
 	ClusterSize string

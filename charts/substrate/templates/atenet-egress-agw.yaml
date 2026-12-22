@@ -56,6 +56,15 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "substrate.fullname" (list "atenet-egress" .) }}
+      {{- if gt (int .Values.atenetEgress.replicas) 1 }}
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app: atenet-egress
+      {{- end }}
       {{- with .Values.atenetEgress.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

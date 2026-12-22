@@ -305,6 +305,7 @@ var atenetManifests = [][]string{
 	{"atenet-router.yaml"},
 	{"components", "agentgateway", "configmap.yaml"},
 	{"atenet-egress.yaml"},
+	{atenetEgressBudgetManifest},
 }
 
 // gatewayObjects returns the workload objects of gateway. It reads
