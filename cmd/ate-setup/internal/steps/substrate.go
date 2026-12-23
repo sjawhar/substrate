@@ -259,7 +259,7 @@ func (e *Env) RegisterExternalVolumeClasses(ctx context.Context, driver string) 
 		return err
 	}
 	spec := csiDrivers[driver]
-	if spec.installsNothing() {
+	if !spec.hostpath && !spec.nfsServer {
 		return nil
 	}
 	classes, err := externalVolumeClassesForDriver(e.Cfg, spec)
@@ -296,7 +296,7 @@ func externalVolumeClassesForDriver(cfg *config.Config, spec csiDriverSpec) ([]c
 			recreate: true,
 		})
 	}
-	if spec.nfs {
+	if spec.nfsServer {
 		entries = append(entries, manifestEntry{
 			path: cfg.Path("hack", "csi", "external-volume-class-nfs.yaml"),
 		})

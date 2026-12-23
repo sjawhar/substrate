@@ -174,7 +174,14 @@ The following example demonstrates setting up an NFS CSI driver with Substrate a
 
 ### Step 1: Register the `CsiDriver`
 
-Create the `CsiDriver` with `kubectl ate --preview create csi-driver -f -` (`ate-setup setup csi nfs` registers both `CsiDriver` and `ExternalVolumeClass` `csi-nfs` automatically when the `ExternalVolumes` preview gate is enabled):
+With an existing NFS server, run `ate-setup setup csi nfs-driver-only` with the
+`ExternalVolumes` preview gate enabled. It installs the driver and registers the
+`csi-nfs` `CsiDriver` without a server or class. Set your server and share in the
+class in step 2.
+
+For a bundled development server, `ate-setup setup csi nfs` instead installs the
+server and registers both `csi-nfs` resources. If you installed the driver by
+hand, register it with `kubectl ate --preview create csi-driver -f -`:
 
 ```yaml
 metadata:

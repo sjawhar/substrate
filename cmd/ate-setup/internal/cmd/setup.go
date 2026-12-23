@@ -28,18 +28,19 @@ var setupCmd = &cobra.Command{
 var setupCSICmd = &cobra.Command{
 	Use:   "csi [driver]",
 	Short: "Set up the hostpath and/or NFS CSI drivers",
-	Long: `Install the CSI drivers that back the external volume demos.
+	Long: `Install CSI drivers for external volumes.
 
-Driver options: nfs (default), hostpath, both, none. Note that hostpath is
-single-node Kind only, while NFS is not restricted to Kind.
+Driver options: nfs (default), nfs-driver-only, hostpath, both, none.
+The hostpath driver requires single-node Kind.
 
-Both drivers expose their controllers over TCP so atelet and ateapi can reach them. Re-running this removes
-the previous deployment first, which clears stale mounts left behind by an earlier install.
+Use nfs-driver-only with an existing NFS server. It does not install the
+bundled NFS server or create an ExternalVolumeClass. Supply the server and
+share in each class you create.
 
-When ate-api-server is deployed with the ExternalVolumes preview gate enabled,
-this also registers the matching CsiDriver and ExternalVolumeClass (csi-nfs,
-csi-hostpath). Run "setup csi" after "deploy ate-system", or pass --setup-csi to
-"deploy ate-system", so the drivers and classes are registered.`,
+With the ExternalVolumes preview gate enabled, setup registers the selected
+CsiDriver resources. The bundled NFS and hostpath modes also register their
+demo classes. Run "setup csi" after "deploy ate-system", or pass --setup-csi
+to "deploy ate-system".`,
 	// Rejecting an unknown driver here rather than in the step means it costs
 	// nothing: cobra validates arguments before the root command loads the
 	// configuration and connects to a cluster.

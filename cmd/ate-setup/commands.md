@@ -179,12 +179,18 @@ Individual secrets and config that `deploy ate-system` creates automatically.
 
 - `setup csi [driver]`
 
-`driver` is one of `nfs`, `hostpath`, `both`, or `none`, and defaults to `nfs`. The hostpath is for KIND clusters only. NFS has no such
-restriction, but it does need the `nfsd` kernel module loaded on the nodes.
+`driver` is one of `nfs`, `nfs-driver-only`, `hostpath`, `both`, or `none`, and defaults to `nfs`.
+The hostpath driver is for Kind clusters only. The bundled NFS server in `nfs` and `both`
+requires the `nfsd` kernel module.
 
-When `ate-api-server` is deployed with the `ExternalVolumes` preview gate enabled,
-`setup csi` also registers the matching `CsiDriver` and `ExternalVolumeClass` (`csi-nfs`,
-`csi-hostpath`). Run it after `deploy ate-system`, or pass `--setup-csi` to `deploy ate-system`.
+Use `nfs-driver-only` with an existing NFS server. This installs the node and controller
+with mutual TLS and registers `csi-nfs` when `ExternalVolumes` is enabled. It does not
+deploy an NFS server, check for `nfsd`, or register an `ExternalVolumeClass`. Create each
+class with your own `csi.parameters.server` and `csi.parameters.share`.
+
+The bundled NFS and hostpath modes also register their demo classes when
+`ExternalVolumes` is enabled. Run `setup csi` after `deploy ate-system`, or pass
+`--setup-csi` to `deploy ate-system`.
 
 
 ## Benchmarks

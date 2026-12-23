@@ -46,7 +46,7 @@ func deployOptions() (steps.DeployOptions, error) {
 	}
 	if err := steps.ValidateCSIDriver(opts.SetupCSI); err != nil {
 		v, _ := r.Value("csi.setup")
-		return opts, &config.InvalidError{Value: v, Want: "nfs, hostpath, both or none"}
+		return opts, &config.InvalidError{Value: v, Want: "nfs, nfs-driver-only, hostpath, both or none"}
 	}
 	classes, err := sandboxClassesOption()
 	if err != nil {
@@ -229,7 +229,7 @@ func init() {
 			Key: "csi.setup", Env: "SETUP_CSI", Flag: "setup-csi",
 			Kind: config.KindString, Default: "none",
 			Commands: []string{deployAteSystemPath},
-			Usage:    "Also install CSI driver (nfs, hostpath, both, none; default: none)",
+			Usage:    "Also install CSI driver (nfs, nfs-driver-only, hostpath, both, none; default: none)",
 		},
 		config.Setting{
 			Key: "sandboxClasses", Env: "ATE_INSTALL_SANDBOX_CLASSES", Flag: "sandbox-classes",
