@@ -108,6 +108,30 @@ func (c *Client) deploymentRolledOut(ctx context.Context, namespace, name string
 	if d.Status.AvailableReplicas < d.Status.UpdatedReplicas {
 		return false, fmt.Sprintf("%d/%d replicas available", d.Status.AvailableReplicas, d.Status.UpdatedReplicas), nil
 	}
+	if want, ok := d.Spec.Template.Annotations["ate.dev/egress-denied-address-ranges"]; ok {
+		selector, err := metav1.LabelSelectorAsSelector(d.Spec.Selector)
+		if err != nil {
+			return false, "", err
+		}
+		pods, err := c.Typed.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String()})
+		if err != nil {
+			return false, "", err
+		}
+		if desired > 0 && len(pods.Items) == 0 {
+			return false, "no gateway pods observed", nil
+		}
+		// Deployment replica counts exclude terminating pods, but an open
+		// gateway connection can still carry CONNECT streams to them.
+		for i := range pods.Items {
+			pod := &pods.Items[i]
+			if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+				continue
+			}
+			if pod.Annotations["ate.dev/egress-denied-address-ranges"] != want {
+				return false, fmt.Sprintf("gateway pod %s still uses the old deny list", pod.Name), nil
+			}
+		}
+	}
 	return true, "rolled out", nil
 }
 

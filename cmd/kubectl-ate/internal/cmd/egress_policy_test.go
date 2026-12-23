@@ -259,6 +259,26 @@ rules:
 		},
 		{name: "only a separator", manifest: "---\n", wantErr: true, wantErrContains: "manifest is empty"},
 		{name: "comment only", manifest: "# nothing\n", wantErr: true, wantErrContains: "manifest is empty"},
+		{
+			name: "private addresses use the canonical enum spelling",
+			manifest: `rules:
+- https:
+    hostnames: [internal.example.com]
+    privateAddresses: PRIVATE_ADDRESSES_ALLOW
+`,
+			want: &ateapi.EgressPolicy{Rules: []*ateapi.EgressRule{{Https: &ateapi.HttpsRule{
+				Hostnames: []string{"internal.example.com"}, PrivateAddresses: ateapi.PrivateAddresses_PRIVATE_ADDRESSES_ALLOW,
+			}}}},
+		},
+		{
+			name: "private addresses reject a short alias",
+			manifest: `rules:
+- https:
+    hostnames: [internal.example.com]
+    privateAddresses: Allow
+`,
+			wantErr: true, wantErrContains: `invalid value for enum field privateAddresses: "Allow"`,
+		},
 	}
 
 	for _, test := range tests {

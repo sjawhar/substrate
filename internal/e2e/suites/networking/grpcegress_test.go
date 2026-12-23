@@ -26,6 +26,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/internal/e2e"
 	"go.ate.dev/substrate/internal/resources"
 )
@@ -85,9 +86,12 @@ type grpcEchoStreamedMsg struct {
 // its own namespace, so nothing in this test depends on the internet.
 func TestActorEgressGRPC(t *testing.T) {
 	ctx := context.Background()
-	target := e2e.DeployServerPod(t, ctx, grpcEcho).Address()
-
-	actorAtespace, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-grpc", e2e.EgressFixture(), e2e.EgressAllowAll()...)
+	origin := e2e.DeployServerPod(t, ctx, grpcEcho)
+	host := origin.SvcName() + ".cluster.local"
+	target := net.JoinHostPort(host, strconv.Itoa(origin.Port))
+	rule := e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTP(host))
+	rule.Http.Ports = &ateapi.Ports{Numbers: []int32{int32(origin.Port)}}
+	actorAtespace, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-grpc", e2e.EgressFixture(), rule)
 	router := mustRouterClient(t, ctx)
 	defer router.Close()
 
@@ -111,7 +115,8 @@ func TestActorEgressGRPCOverTLS(t *testing.T) {
 	ctx := context.Background()
 	origin := e2e.DeployServerPod(t, ctx, e2e.ServiceDNSTLS(grpcEcho))
 
-	_, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-grpc-tls", e2e.EgressFixture(), e2e.EgressAllowAll()...)
+	_, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-grpc-tls", e2e.EgressFixture(),
+		e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTPS(origin.SvcName(), origin.SvcName()+".cluster.local")))
 	router := mustRouterClient(t, ctx)
 	defer router.Close()
 

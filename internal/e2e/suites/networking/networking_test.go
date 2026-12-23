@@ -110,7 +110,8 @@ func TestActorEgress(t *testing.T) {
 
 	fixture := e2e.EgressFixture()
 
-	actorAtespace, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress", fixture, e2e.EgressAllowAll()...)
+	host := target.SvcName() + ".cluster.local"
+	actorAtespace, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress", fixture, e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTP(host)))
 	router := mustRouterClient(t, ctx)
 	defer router.Close()
 
@@ -120,7 +121,8 @@ func TestActorEgress(t *testing.T) {
 	// Bound the access-log scan to lines this test produced: captured before
 	// the fetch, with slack for clock skew against the gateway's node.
 	since := metav1.NewTime(time.Now().Add(-1 * time.Minute))
-	status, body := fetchThroughEgressActor(t, ctx, router, actorRef, url)
+	body := postEgressOK(t, ctx, router, actorRef, "/", map[string]string{"url": url, "host": host})
+	status := decodeEgressFetch(t, body).StatusCode
 	if status != http.StatusOK {
 		t.Fatalf("Actor egress fetch of %s returned HTTP %d, want 200; body: %s", url, status, body)
 	}
@@ -146,14 +148,15 @@ func TestActorEgressMultiplexing(t *testing.T) {
 	target := e2e.DeployServerPod(t, ctx, origin)
 
 	fixture := e2e.EgressFixture()
-	actorAtespace, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-mux", fixture, e2e.EgressAllowAll()...)
+	host := target.SvcName() + ".cluster.local"
+	actorAtespace, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-mux", fixture, e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTP(host)))
 	router := mustRouterClient(t, ctx)
 	defer router.Close()
 
 	actorRef := resources.ActorRef{Atespace: networkingAtespace, Name: actorName}
 	waitForActorRoute(t, ctx, router, actorRef)
 
-	url := fmt.Sprintf("http://%s/fetch", target.Address())
+	url := "http://" + host + "/fetch"
 	payload, err := json.Marshal(map[string]string{"url": url})
 	if err != nil {
 		t.Fatalf("marshaling the mux request for %s: %v", url, err)
@@ -189,7 +192,7 @@ func TestActorEgressHTTPS(t *testing.T) {
 	target := e2e.DeployServerPod(t, ctx, egressHTTPSTarget("httpstarget", originBody))
 
 	fixture := e2e.EgressFixture()
-	actorAtespace, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-https", fixture, e2e.EgressAllowAll()...)
+	actorAtespace, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-https", fixture, e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTPS(target.SvcName(), target.SvcName()+".cluster.local")))
 	router := mustRouterClient(t, ctx)
 	defer router.Close()
 
@@ -240,7 +243,10 @@ func TestActorEgressNonStandardPort(t *testing.T) {
 	target := e2e.DeployServerPod(t, ctx, httpTarget)
 
 	fixture := e2e.EgressFixture()
-	actorAtespace, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-port", fixture, e2e.EgressAllowAll()...)
+	host := target.SvcName() + ".cluster.local"
+	rule := e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTP(host))
+	rule.Http.Ports = &ateapi.Ports{Numbers: []int32{int32(target.Port)}}
+	actorAtespace, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-port", fixture, rule)
 	router := mustRouterClient(t, ctx)
 	defer router.Close()
 
@@ -255,7 +261,8 @@ func TestActorEgressNonStandardPort(t *testing.T) {
 	// the gateway.
 	url := fmt.Sprintf("http://%s/healthz", target.Address())
 	actorRef := resources.ActorRef{Atespace: networkingAtespace, Name: actorName}
-	status, body := fetchThroughEgressActor(t, ctx, router, actorRef, url)
+	body := postEgressOK(t, ctx, router, actorRef, "/", map[string]string{"url": url, "host": host})
+	status := decodeEgressFetch(t, body).StatusCode
 	if status != http.StatusOK {
 		t.Fatalf("Actor egress fetch of %s returned HTTP %d, want 200; body: %s", url, status, body)
 	}
@@ -440,7 +447,7 @@ func waitForAccessLog(t *testing.T, ctx context.Context, since metav1.Time, want
 				t.Fatalf("reading logs of %s/%s: %v", gatewayNamespace, pod.Name, err)
 			}
 			for line := range strings.SplitSeq(string(logs), "\n") {
-				if (container == "envoy" && strings.Contains(line, "[egress] ")) ||
+				if (container == "envoy" && (strings.Contains(line, "[egress] ") || strings.Contains(line, `"leg":"passthrough"`))) ||
 					(container == "agentgateway" && (strings.Contains(line, "substrate.connect.authority=") ||
 						strings.Contains(line, "CONNECT tunnel terminated"))) {
 					lines = append(lines, gatewayAccessLogLine{container: container, text: line})
@@ -600,7 +607,9 @@ func TestActorEgressHTTPSNonStandardPort(t *testing.T) {
 		Port:       8080,
 		TLSPort:    8443,
 	}, true)
-	actorName, router, actorRef := prepareProtocolActor(t, ctx, "https-port")
+	https8443 := e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTPS(target.SvcName() + ".cluster.local"))
+	https8443.Https.Ports = &ateapi.Ports{Numbers: []int32{8443}}
+	actorName, router, actorRef := prepareProtocolActor(t, ctx, "https-port", https8443)
 	since := metav1.NewTime(time.Now().Add(-time.Minute))
 	raw := postEgressOK(t, ctx, router, actorRef, "/", map[string]any{
 		"url": "https://" + address + "/healthz", "http1": true,
@@ -913,11 +922,12 @@ func TestBoundedOriginDiagnosticText(t *testing.T) {
 	}
 }
 
-func prepareProtocolActor(t *testing.T, ctx context.Context, prefix string) (string, *e2e.RouterClient, resources.ActorRef) {
+func prepareProtocolActor(t *testing.T, ctx context.Context, prefix string, extra ...*ateapi.EgressRule) (string, *e2e.RouterClient, resources.ActorRef) {
 	t.Helper()
 	https8443 := e2e.EgressAllowHTTPS("*")
 	https8443.Https.Ports = &ateapi.Ports{Numbers: []int32{8443}}
 	rules := append(e2e.EgressAllowAll(), https8443)
+	rules = append(rules, extra...)
 	_, actorName, _ := createAndResumeActorWithEgress(t, ctx, prefix, egressFixture(), rules...)
 	router := mustRouterClient(t, ctx)
 	t.Cleanup(func() { router.Close() })

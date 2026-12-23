@@ -784,6 +784,18 @@ message EgressRule {
   TlsPassthroughRule tls_passthrough = 3;
 }
 
+// PrivateAddresses controls whether a rule can reach private addresses.
+enum PrivateAddresses {
+  // Unset. Private addresses are refused.
+  PRIVATE_ADDRESSES_UNSPECIFIED = 0;
+
+  // Refuse private addresses.
+  PRIVATE_ADDRESSES_REFUSE = 1;
+
+  // Allow private addresses on an exact-host rule. Installation denies still apply.
+  PRIVATE_ADDRESSES_ALLOW = 2;
+}
+
 // HttpRule allows cleartext HTTP and is evaluated per request on the request
 // authority (Host or :authority) and port. The gateway resolves the name and
 // dials it.
@@ -823,6 +835,13 @@ message HttpRule {
   //
   // +k8s:optional
   HttpRuleEffects effects = 3;
+
+  // Private address access. Allow requires every hostname to be exact.
+  //
+  // +k8s:optional
+  // +k8s:minimum=1
+  // +k8s:maximum=2
+  PrivateAddresses private_addresses = 4;
 }
 
 // HttpsRule allows HTTPS that the gateway intercepts (MITM). Every Actor behind such
@@ -866,6 +885,13 @@ message HttpsRule {
   // +k8s:ifDisabled(EgressClientCertificates)=+k8s:forbidden
   HttpsUpstreamTlsEffects tls_effects = 4
       [ (field).preview_gate.name = "EgressClientCertificates" ];
+
+  // Private address access. Allow requires every hostname to be exact.
+  //
+  // +k8s:optional
+  // +k8s:minimum=1
+  // +k8s:maximum=2
+  PrivateAddresses private_addresses = 5;
 }
 
 // HttpsUpstreamTlsEffects configures upstream TLS for an HTTPS rule.
@@ -958,6 +984,13 @@ message TlsPassthroughRule {
   //
   // +k8s:required
   Ports ports = 2;
+
+  // Private address access. Allow requires every hostname to be exact.
+  //
+  // +k8s:optional
+  // +k8s:minimum=1
+  // +k8s:maximum=2
+  PrivateAddresses private_addresses = 3;
 }
 
 // Ports selects the destination ports a rule matches. Every port, or a set

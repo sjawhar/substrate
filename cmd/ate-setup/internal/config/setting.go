@@ -180,6 +180,11 @@ var Registry = []Setting{
 		Usage: "Number of egress gateway replicas",
 	},
 	{
+		Key: "atenet.egress.deniedAddressRanges", Env: "ATE_EGRESS_DENIED_ADDRESS_RANGES",
+		Flag: "egress-denied-address-ranges", Kind: KindString,
+		Usage: "Comma-separated CIDRs that Envoy refuses even on exact-host rules that allow private addresses",
+	},
+	{
 		Key: "atenet.router.skip", Env: "ATE_INSTALL_NO_ATENET_ROUTER", Flag: "no-atenet-router",
 		Kind: KindBool, Default: "false",
 		Usage: "Do not install atenet-router, and delete one that ate-setup installed",

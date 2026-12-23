@@ -77,6 +77,7 @@ RUN apt-get update \
 # Copy the built dynamic module shared libraries from the builder stage
 COPY --from=builder /usr/src/dynamic-modules/target/release/libenvoy_substrate_egress_policy.so /usr/local/lib/libenvoy_substrate_egress_policy.so
 COPY --from=builder /usr/src/dynamic-modules/target/release/libenvoy_substrate_ingress_cache.so /usr/local/lib/libenvoy_substrate_ingress_cache.so
+COPY --chmod=755 check-egress-bootstrap.sh /usr/local/bin/check-egress-bootstrap.sh
 
 # Set default search path for Envoy dynamic modules
 ENV ENVOY_DYNAMIC_MODULES_SEARCH_PATH=/usr/local/lib

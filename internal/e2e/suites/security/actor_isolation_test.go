@@ -194,7 +194,7 @@ func TestActorIsolation(t *testing.T) {
 	var victimRules, attackerRules []*ateapi.EgressRule
 	if supportsEgressActorJWTInjection() {
 		echoHost = e2e.DeployServerPod(t, ctx, echoServer).SvcName()
-		victimRules = append(victimRules, e2e.EgressAllowHTTP(echoHost, echoHost+".cluster.local"))
+		victimRules = append(victimRules, e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTP(echoHost, echoHost+".cluster.local")))
 		attackerRules = append(attackerRules, actorJWTEchoRule(echoHost))
 	}
 
@@ -963,7 +963,7 @@ func supportsEgressActorJWTInjection() bool {
 // use a fixed audience again and add a case for an actor recreated under the
 // same name.
 func actorJWTEchoRule(echoHost string) *ateapi.EgressRule {
-	rule := e2e.EgressAllowHTTP(echoHost, echoHost+".cluster.local")
+	rule := e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTP(echoHost, echoHost+".cluster.local"))
 	rule.Http.Effects = &ateapi.HttpRuleEffects{
 		ReplaceHeaders: []*ateapi.CredentialHeader{{
 			Header: actorTokenHeader,

@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -152,6 +153,52 @@ func TestRolloutStatusGivesUpOnAPersistentlyMissingWorkload(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "not found") {
 		t.Errorf("RolloutStatus() error = %v, want it to say the deployment was not found", err)
+	}
+}
+
+func TestEgressDeploymentWaitsForTerminatingPodWithOldDenyHash(t *testing.T) {
+	const annotation = "ate.dev/egress-denied-address-ranges"
+	labels := map[string]string{"app": "atenet-egress"}
+	termination := metav1.Now()
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "atenet-egress", Namespace: "ate-system", Generation: 2},
+		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: labels},
+			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{
+				Labels: labels, Annotations: map[string]string{annotation: "new-deny"},
+			}},
+		},
+		Status: appsv1.DeploymentStatus{ObservedGeneration: 2, Replicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1},
+	}
+	old := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "old-gateway", Namespace: deployment.Namespace, Labels: labels,
+			Annotations: map[string]string{annotation: "old-deny"}, DeletionTimestamp: &termination,
+		},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	current := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: "current-gateway", Namespace: deployment.Namespace, Labels: labels,
+		Annotations: map[string]string{annotation: "new-deny"},
+	}}
+	failed := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "evicted-gateway", Namespace: deployment.Namespace, Labels: labels,
+			Annotations: map[string]string{annotation: "old-deny"},
+		},
+		Status: corev1.PodStatus{Phase: corev1.PodFailed},
+	}
+	c := &Client{Typed: kubefake.NewSimpleClientset(deployment, old, current, failed)}
+	done, why, err := c.deploymentRolledOut(t.Context(), deployment.Namespace, deployment.Name)
+	if err != nil || done || !strings.Contains(why, old.Name) {
+		t.Errorf("rollout skips a live terminating gateway: done=%t, why=%q, err=%v", done, why, err)
+	}
+	if err := c.Typed.CoreV1().Pods(old.Namespace).Delete(t.Context(), old.Name, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	done, why, err = c.deploymentRolledOut(t.Context(), deployment.Namespace, deployment.Name)
+	if err != nil || !done {
+		t.Errorf("rollout still blocked after the old gateway stopped: done=%t, why=%q, err=%v", done, why, err)
 	}
 }
 

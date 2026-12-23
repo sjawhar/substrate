@@ -195,24 +195,32 @@ func TestEgressManifestsSendWebSocketUpstreamOverHTTP1(t *testing.T) {
 	for _, vh := range list(child(hcm(byName(chains, extproc.EgressTLSMITMFilterChainName)), "route_config"), "virtual_hosts") {
 		routes = append(routes, list(vh, "routes")...)
 	}
-	if len(routes) == 0 || !matchesWebSocket(child(routes[0], "match")) {
-		t.Fatalf("chain %q's first route does not match a WebSocket handshake; a route ahead of it could send the handshake to an HTTP/2 upstream", extproc.EgressTLSMITMFilterChainName)
+	if len(routes) < 2 {
+		t.Fatal("no private and public WebSocket routes")
 	}
 	all := clusters(tree)
-	name := str(child(routes[0], "route"), "cluster")
-	cluster := byName(all, name)
-	if cluster == nil {
-		t.Fatalf("the WebSocket route goes to cluster %q, which does not exist", name)
-	}
-	options := child(child(cluster, "typed_extension_protocol_options"), "envoy.extensions.upstreams.http.v3.HttpProtocolOptions")
-	explicit := child(options, "explicit_http_config")
-	if _, http1 := explicit["http_protocol_options"]; !http1 || len(explicit) != 1 {
-		t.Errorf("cluster %q is not limited to HTTP/1.1: explicit_http_config = %s", name, mustJSON(t, explicit))
-	}
-	base := byName(all, "egress_forward_proxy")
-	for _, key := range []string{"cluster_type", "circuit_breakers", "transport_socket"} {
-		if want, got := mustJSON(t, child(base, key)), mustJSON(t, child(cluster, key)); want != got || want == "null" {
-			t.Errorf("cluster %q %s = %s, want egress_forward_proxy's %s", name, key, got, want)
+	for i, suffix := range []string{"_private", ""} {
+		if !matchesWebSocket(child(routes[i], "match")) {
+			t.Fatalf("route %d could send WebSocket to an HTTP/2 upstream", i)
+		}
+		name := str(child(routes[i], "route"), "cluster")
+		if name != "egress_forward_proxy_websocket"+suffix {
+			t.Errorf("WebSocket route %d selects %q", i, name)
+		}
+		cluster := byName(all, name)
+		if cluster == nil {
+			t.Fatalf("the WebSocket route goes to missing cluster %q", name)
+		}
+		options := child(child(cluster, "typed_extension_protocol_options"), "envoy.extensions.upstreams.http.v3.HttpProtocolOptions")
+		explicit := child(options, "explicit_http_config")
+		if _, http1 := explicit["http_protocol_options"]; !http1 || len(explicit) != 1 {
+			t.Errorf("cluster %q is not limited to HTTP/1.1: explicit_http_config = %s", name, mustJSON(t, explicit))
+		}
+		base := byName(all, "egress_forward_proxy"+suffix)
+		for _, key := range []string{"cluster_type", "circuit_breakers", "transport_socket"} {
+			if want, got := mustJSON(t, child(base, key)), mustJSON(t, child(cluster, key)); want != got || want == "null" {
+				t.Errorf("cluster %q %s = %s, want %s from its HTTPS twin", name, key, got, want)
+			}
 		}
 	}
 }
@@ -415,14 +423,13 @@ func TestEgressManifestsTimeOutIdleInnerConnections(t *testing.T) {
 	}
 }
 
-// dialMatchOf returns the dial a route's match requires, or "" when it
-// requires none.
-func dialMatchOf(match node) string {
+// egressMatchOf returns the exact trusted metadata value a route requires.
+func egressMatchOf(match node, key string) string {
 	for _, m := range list(match, "dynamic_metadata") {
 		if str(m, "filter") != extproc.EgressMetadataNamespace {
 			continue
 		}
-		if segs := list(m, "path"); len(segs) != 1 || str(segs[0], "key") != extproc.EgressDialKey {
+		if segs := list(m, "path"); len(segs) != 1 || str(segs[0], "key") != key {
 			continue
 		}
 		return str(child(child(m, "value"), "string_match"), "exact")
@@ -487,8 +494,21 @@ func TestEgressManifestsRequestLegsRouteByTheDial(t *testing.T) {
 					continue
 				}
 				routes++
-				if dial := dialMatchOf(child(r, "match")); dial != extproc.EgressDialName {
+				if dial := egressMatchOf(child(r, "match"), extproc.EgressDialKey); dial != extproc.EgressDialName {
 					t.Errorf("chain %q has a route to %q matching dial=%q, want %q; a request the sidecar did not answer for would take it", name, clusterName, dial, extproc.EgressDialName)
+				}
+				scope, cache := "", "egress_dns_cache"
+				if strings.HasSuffix(clusterName, "_private") {
+					scope, cache = "private", cache+"_private"
+				}
+				if got := egressMatchOf(child(r, "match"), "address_scope"); got != scope {
+					t.Errorf("chain %q route to %q accepts scope %q, want trusted scope %q", name, clusterName, got, scope)
+				}
+				if scope == "" && strings.Contains(mustJSON(t, child(r, "match")), `"address_scope"`) {
+					t.Errorf("public route to %q requires scope metadata; older policy producers cannot select it", clusterName)
+				}
+				if got := str(child(child(child(cluster, "cluster_type"), "typed_config"), "dns_cache_config"), "name"); got != cache {
+					t.Errorf("chain %q route to %q uses cache %q, want %q", name, clusterName, got, cache)
 				}
 				if got := str(child(cluster, "cluster_type"), "name"); got != dfpClusterType {
 					t.Errorf("chain %q sends dial=name to %q of type %q, want a dynamic forward proxy", name, clusterName, got)
@@ -529,13 +549,47 @@ func TestEgressManifestsRequestLegsDialTheAnsweredName(t *testing.T) {
 			t.Fatalf("no %q chain on mitm_listener", leg)
 		}
 		_, extProcAt, filters := extProcOf(chain)
-		forwardProxyAt := filterIndex(filters, "envoy.filters.http.dynamic_forward_proxy")
-		if forwardProxyAt < 0 {
-			t.Errorf("chain %q has no dynamic_forward_proxy filter", leg)
-			continue
+		forwardProxyAt := -1
+		for i, filter := range filters {
+			matcher := child(child(filter, "typed_config"), "matcher")
+			matchers := list(child(matcher, "matcher_list"), "matchers")
+			if len(matchers) != 1 {
+				continue
+			}
+			predicate := child(child(matchers[0], "predicate"), "single_predicate")
+			input := child(child(predicate, "input"), "typed_config")
+			if str(input, "filter") != extproc.EgressMetadataNamespace || !strings.Contains(str(input, "@type"), ".DynamicMetadataInput") {
+				continue
+			}
+			path := list(input, "path")
+			if len(path) != 1 || str(path[0], "key") != "address_scope" {
+				t.Errorf("chain %q does not select DNS by the deciding rule's address scope", leg)
+			}
+			forwardProxyAt = i
+			check := child(child(predicate, "custom_match"), "typed_config")
+			if !strings.HasSuffix(str(check, "@type"), ".metadata.v3.Metadata") ||
+				str(child(child(check, "value"), "string_match"), "exact") != "private" || check["invert"] == true {
+				t.Errorf("chain %q must use a typed metadata value matcher for the private scope", leg)
+			}
+			private := child(matchers[0], "on_match")
+			for _, tc := range []struct {
+				selected node
+				cache    string
+			}{
+				{child(matcher, "on_no_match"), "egress_dns_cache"},
+				{private, "egress_dns_cache_private"},
+			} {
+				dfp := child(child(child(tc.selected, "action"), "typed_config"), "typed_config")
+				cfg := child(dfp, "typed_config")
+				if str(dfp, "name") != "envoy.filters.http.dynamic_forward_proxy" ||
+					str(child(cfg, "dns_cache_config"), "name") != tc.cache || cfg["allow_dynamic_host_from_filter_state"] != true {
+					t.Errorf("chain %q does not resolve the answered name with cache %q: %s", leg, tc.cache, mustJSON(t, dfp))
+				}
+			}
 		}
-		if allow, _ := child(filters[forwardProxyAt], "typed_config")["allow_dynamic_host_from_filter_state"].(bool); !allow {
-			t.Errorf("chain %q's dynamic_forward_proxy resolves the Host as sent, not %s, so every port and spelling of a Host takes a DNS cache slot", leg, extproc.UpstreamDynamicHostFilterStateKey)
+		if forwardProxyAt < 0 {
+			t.Errorf("chain %q has no address-scope forward proxy matcher", leg)
+			continue
 		}
 		var entry node
 		at := -1
@@ -894,9 +948,29 @@ func TestEgressManifestsInnerListenerLogsDeniedConnections(t *testing.T) {
 // cluster, since nothing else authorizes a by-name dial without a request leg.
 func TestEgressManifestsPassthroughChainDialsTheResolvedSNI(t *testing.T) {
 	tree := bootstrapTree(t)
-	chain := byName(list(mitmListener(t, tree), "filter_chains"), "egress_passthrough")
+	for _, suffix := range []string{"", "_private"} {
+		t.Run("passthrough"+suffix, func(t *testing.T) {
+			assertPassthroughChain(t, tree, suffix)
+		})
+	}
+	for _, c := range clusters(tree) {
+		name := str(c, "name")
+		if name != passthroughForwardProxyCluster && name != passthroughForwardProxyCluster+"_private" &&
+			str(child(c, "cluster_type"), "name") == "envoy.clusters.dynamic_forward_proxy" &&
+			c["typed_extension_protocol_options"] == nil {
+			t.Errorf("cluster %q is a raw forward proxy without a passthrough leg to authorize it", name)
+		}
+	}
+	assertNoOriginalDestinationDial(t, tree)
+}
+
+func assertPassthroughChain(t *testing.T, tree node, suffix string) {
+	t.Helper()
+	chainName := "egress_passthrough" + suffix
+	rawCluster := passthroughForwardProxyCluster + suffix
+	chain := byName(list(mitmListener(t, tree), "filter_chains"), chainName)
 	if chain == nil {
-		t.Fatal("no egress_passthrough chain on mitm_listener")
+		t.Fatalf("no %s chain on mitm_listener", chainName)
 	}
 	filters := list(chain, "filters")
 	if len(filters) != 2 || str(filters[0], "name") != "envoy.filters.network.sni_dynamic_forward_proxy" || str(filters[1], "name") != "envoy.filters.network.tcp_proxy" {
@@ -908,47 +982,45 @@ func TestEgressManifestsPassthroughChainDialsTheResolvedSNI(t *testing.T) {
 	}
 	sni := child(filters[0], "typed_config")
 	proxy := child(filters[1], "typed_config")
-	if got := str(proxy, "cluster"); got != passthroughForwardProxyCluster {
-		t.Errorf("egress_passthrough tcp_proxy dials %q, want %q", got, passthroughForwardProxyCluster)
+	if got := str(proxy, "cluster"); got != rawCluster {
+		t.Errorf("%s tcp_proxy dials %q, want %q", chainName, got, rawCluster)
 	}
 	if proxy["tunneling_config"] != nil {
 		t.Error("egress_passthrough wraps the connection in a CONNECT; it relays bytes as they are")
 	}
 
-	cluster := byName(clusters(tree), passthroughForwardProxyCluster)
+	cluster := byName(clusters(tree), rawCluster)
 	if cluster == nil {
-		t.Fatalf("no %s cluster", passthroughForwardProxyCluster)
+		t.Fatalf("no %s cluster", rawCluster)
 	}
 	clusterType := child(child(cluster, "cluster_type"), "typed_config")
 	if !strings.Contains(str(clusterType, "@type"), "dynamic_forward_proxy") {
-		t.Errorf("%s is not a dynamic forward proxy: %v", passthroughForwardProxyCluster, clusterType["@type"])
+		t.Errorf("%s is not a dynamic forward proxy: %v", rawCluster, clusterType["@type"])
 	}
 	// Envoy rejects two differing configs of one DNS cache, so compare them whole.
 	if want, got := mustJSON(t, child(sni, "dns_cache_config")), mustJSON(t, child(clusterType, "dns_cache_config")); want != got || want == "null" {
 		t.Errorf("sni_dynamic_forward_proxy dns_cache_config %s differs from the cluster's %s", want, got)
 	}
+	if got, want := str(child(clusterType, "dns_cache_config"), "name"), "egress_dns_cache"+suffix; got != want {
+		t.Errorf("%s resolves with cache %q, want %q", rawCluster, got, want)
+	}
 	if cluster["transport_socket"] != nil {
-		t.Errorf("%s has a transport socket; the payload is the actor's own TLS and must not be wrapped", passthroughForwardProxyCluster)
+		t.Errorf("%s has a transport socket; the payload is the actor's own TLS and must not be wrapped", rawCluster)
 	}
 	if cluster["typed_extension_protocol_options"] != nil {
-		t.Errorf("%s has HTTP protocol options; nothing on the passthrough chain is HTTP", passthroughForwardProxyCluster)
+		t.Errorf("%s has HTTP protocol options; nothing on the passthrough chain is HTTP", rawCluster)
 	}
 
-	// Only the passthrough chain may dial the raw forward proxy, and it is the
-	// only raw one.
 	for _, lc := range allChains(tree) {
-		if str(lc.chain, "name") == "egress_passthrough" {
-			continue
-		}
-		if strings.Contains(mustJSON(t, lc.chain), passthroughForwardProxyCluster) {
-			t.Errorf("chain %q references %s; only egress_passthrough may dial by name without a request leg", str(lc.chain, "name"), passthroughForwardProxyCluster)
+		name := str(lc.chain, "name")
+		if name != chainName && strings.Contains(mustJSON(t, lc.chain), `"`+rawCluster+`"`) {
+			t.Errorf("chain %q references %q, which belongs only to %q", name, rawCluster, chainName)
 		}
 	}
-	for _, c := range clusters(tree) {
-		if name := str(c, "name"); name != passthroughForwardProxyCluster && strings.Contains(mustJSON(t, c), "dynamic_forward_proxy") && !strings.Contains(mustJSON(t, c), `"typed_extension_protocol_options"`) {
-			t.Errorf("cluster %q is a dynamic forward proxy without HTTP protocol options; a raw by-name dial has no leg to authorize it", name)
-		}
-	}
+}
+
+func assertNoOriginalDestinationDial(t *testing.T, tree node) {
+	t.Helper()
 
 	// Nothing may dial the address the actor chose.
 	for _, c := range clusters(tree) {

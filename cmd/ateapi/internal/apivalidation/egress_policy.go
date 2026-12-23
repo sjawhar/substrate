@@ -94,12 +94,16 @@ func ValidateCustom_EgressPolicy_Rules(_ context.Context, _ operation.Operation,
 	var errs field.ErrorList
 	seen := map[key]match{}
 	for i, rule := range rules {
-		member, patterns, ports := ruleMatchFields(rule)
+		member, patterns, ports, private := ruleMatchFields(rule)
 		if member == "" {
 			continue // handled by the union check
 		}
 		for j, pattern := range patterns {
 			path := p.Index(i).Child(member, "hostnames").Index(j)
+			if private == ateapi.PrivateAddresses_PRIVATE_ADDRESSES_ALLOW && strings.ContainsRune(pattern, '*') {
+				errs = append(errs, field.Invalid(p.Index(i).Child(member, "private_addresses"), private, "requires exact hostnames"))
+				private = ateapi.PrivateAddresses_PRIVATE_ADDRESSES_REFUSE
+			}
 			for _, port := range portKeysOf(ports) {
 				k := key{pattern, port}
 				prior, ok := seen[k]
@@ -121,16 +125,16 @@ func ValidateCustom_EgressPolicyTemplate_Rules(ctx context.Context, op operation
 
 // ruleMatchFields is what a rule matches on: the union member, its hostnames,
 // and its ports. Everything is empty for a rule that sets no member.
-func ruleMatchFields(rule *ateapi.EgressRule) (member string, hostnames []string, ports *ateapi.Ports) {
+func ruleMatchFields(rule *ateapi.EgressRule) (member string, hostnames []string, ports *ateapi.Ports, private ateapi.PrivateAddresses) {
 	switch {
 	case rule.GetHttp() != nil:
-		return "http", rule.GetHttp().GetHostnames(), rule.GetHttp().GetPorts()
+		return "http", rule.GetHttp().GetHostnames(), rule.GetHttp().GetPorts(), rule.GetHttp().GetPrivateAddresses()
 	case rule.GetHttps() != nil:
-		return "https", rule.GetHttps().GetHostnames(), rule.GetHttps().GetPorts()
+		return "https", rule.GetHttps().GetHostnames(), rule.GetHttps().GetPorts(), rule.GetHttps().GetPrivateAddresses()
 	case rule.GetTlsPassthrough() != nil:
-		return "tls_passthrough", rule.GetTlsPassthrough().GetHostnames(), rule.GetTlsPassthrough().GetPorts()
+		return "tls_passthrough", rule.GetTlsPassthrough().GetHostnames(), rule.GetTlsPassthrough().GetPorts(), rule.GetTlsPassthrough().GetPrivateAddresses()
 	}
-	return "", nil, nil
+	return "", nil, nil, ateapi.PrivateAddresses_PRIVATE_ADDRESSES_UNSPECIFIED
 }
 
 // portKey is one thing a Ports matches: a port number, or every port. Its

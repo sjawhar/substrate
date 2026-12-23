@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,6 +33,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"go.ate.dev/substrate/cmd/ate-setup/internal/config"
+	"go.ate.dev/substrate/cmd/ate-setup/internal/kube"
 	"go.ate.dev/substrate/cmd/ate-setup/internal/kustomize"
 )
 
@@ -71,11 +73,120 @@ func TestRenderedOverlaysDNSCacheSettings(t *testing.T) {
 // manifest the installer selects, so a walk that quietly stopped matching
 // fails here instead of passing TestEgressDNSCacheSettings vacuously.
 func TestEgressManifestsCarryDNSCaches(t *testing.T) {
-	const want = 8
 	env := &Env{Cfg: &config.Config{Root: repoRoot(t)}}
 	path := env.atenetEgressManifestPath()
-	if got := len(dnsCacheConfigs(t, path)); got != want {
-		t.Errorf("%s has %d dns_cache_config blocks, want %d", path, got, want)
+	caches := dnsCacheConfigs(t, path)
+	counts := make(map[any]int)
+	for _, c := range caches {
+		counts[c["name"]]++
+	}
+	if len(counts) != 2 || counts["egress_dns_cache"] != 8 || counts["egress_dns_cache_private"] != 8 {
+		t.Errorf("%s has cache references %v; want 8 public and 8 private references", path, counts)
+	}
+}
+
+func TestEgressDNSCacheInstallDeny(t *testing.T) {
+	path := (&Env{Cfg: &config.Config{Root: repoRoot(t)}}).atenetEgressManifestPath()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forms := []string{"198.51.100.12/32", "::ffff:198.51.100.12/128", "64:ff9b::198.51.100.12/128"}
+	for _, input := range forms {
+		t.Run(input, func(t *testing.T) {
+			rendered, err := patchEgressDeniedAddressRanges(raw, []netip.Prefix{netip.MustParsePrefix(input)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			caches := dnsCacheConfigsIn(t, path, bytes.NewReader(rendered))
+			if len(caches) != 16 {
+				t.Fatalf("found %d rendered cache references; want 16", len(caches))
+			}
+			for _, cache := range caches {
+				for _, cidr := range forms {
+					if !cacheDenies(cache, netip.MustParsePrefix(cidr)) {
+						t.Errorf("rendered cache %q does not deny %s", cache["name"], cidr)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestEgressStartupRejectsStaleMountedBootstrap(t *testing.T) {
+	root := repoRoot(t)
+	raw, err := os.ReadFile((&Env{Cfg: &config.Config{Root: root}}).atenetEgressManifestPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, err := patchEgressDeniedAddressRanges(raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := patchEgressDeniedAddressRanges(raw, []netip.Prefix{netip.MustParsePrefix("198.51.100.12/32")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootstrap := func(manifest []byte) string {
+		t.Helper()
+		objects, err := kube.DecodeManifestBytes(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, obj := range objects {
+			if obj.GetKind() == "ConfigMap" && obj.GetName() == "atenet-egress" {
+				return obj.Object["data"].(map[string]any)["envoy.yaml"].(string)
+			}
+		}
+		t.Fatal("no Envoy bootstrap ConfigMap")
+		return ""
+	}
+	_, deployments := dataPlaneWorkloads(t, next)
+	template := deployments["atenet-egress"].Spec.Template
+	wantHash := template.Annotations["ate.dev/egress-denied-address-ranges"]
+	envoy := template.Spec.Containers[0]
+	if envoy.Name != "envoy" || wantHash == "" {
+		t.Fatal("the egress template has no Envoy deny-list hash")
+	}
+	dir := t.TempDir()
+	entrypoint := filepath.Join(dir, "envoy-ready")
+	if err := os.WriteFile(entrypoint, []byte("#!/bin/sh\nprintf '%s\\n' \"$2\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, config string
+		ready        bool
+	}{
+		{"cached_old_config", bootstrap(previous), false},
+		{"matching_config", bootstrap(next), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot := filepath.Join(dir, tc.name)
+			if err := os.WriteFile(snapshot, []byte(tc.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			mount := filepath.Join(t.TempDir(), "envoy.yaml")
+			if err := os.Symlink(snapshot, mount); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"-c", mount}
+			program := entrypoint
+			if len(envoy.Command) != 0 {
+				program = filepath.Join(root, "cmd/dataplane/envoy", filepath.Base(envoy.Command[0]))
+				args = append([]string{entrypoint}, args...)
+			}
+			cmd := exec.CommandContext(t.Context(), program, args...)
+			cmd.Env = append(os.Environ(), "ATE_EGRESS_DENIED_ADDRESS_RANGES_HASH="+wantHash)
+			output, err := cmd.CombinedOutput()
+			if tc.ready {
+				resolved, resolveErr := filepath.EvalSymlinks(snapshot)
+				if err != nil || resolveErr != nil || strings.TrimSpace(string(output)) != resolved {
+					t.Fatalf("matching bootstrap did not start from the checked snapshot: %q, %v, %v", output, err, resolveErr)
+				}
+			} else if err == nil || !strings.Contains(string(output), "does not match pod deny list") {
+				t.Fatalf("stale bootstrap was not refused before startup: %q, %v", output, err)
+			}
+		})
 	}
 }
 
@@ -103,6 +214,16 @@ func TestOverlayDiscoveryCoversTheInstaller(t *testing.T) {
 			t.Errorf("the installer renders %s, but overlay discovery did not find it", dir)
 		}
 	}
+}
+
+func cacheDenies(cache map[string]any, want netip.Prefix) bool {
+	filter, _ := cache["resolved_address_filter"].(map[string]any)
+	ranges, _ := filter["ranges"].([]any)
+	return slices.ContainsFunc(ranges, func(entry any) bool {
+		r, _ := entry.(map[string]any)
+		p, err := netip.ParsePrefix(fmt.Sprintf("%v/%v", r["address_prefix"], r["prefix_len"]))
+		return err == nil && p.Bits() <= want.Bits() && p.Contains(want.Addr())
+	})
 }
 
 func requireDNSCacheSettings(t *testing.T, caches []map[string]any) {
@@ -157,6 +278,16 @@ func requireDNSCacheSettings(t *testing.T, caches []map[string]any) {
 			})
 			if !covered {
 				t.Errorf("dns_cache_config %v: resolved_address_filter does not deny %s", cache["name"], want)
+			}
+		}
+		for _, raw := range []string{
+			"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7",
+			"::ffff:10.0.0.0/104", "::ffff:172.16.0.0/108", "::ffff:192.168.0.0/112", "::ffff:100.64.0.0/106",
+			"64:ff9b::10.0.0.0/104", "64:ff9b::172.16.0.0/108", "64:ff9b::192.168.0.0/112", "64:ff9b::100.64.0.0/106",
+		} {
+			name := cache["name"]
+			if got, want := cacheDenies(cache, netip.MustParsePrefix(raw)), name == "egress_dns_cache"; got != want {
+				t.Errorf("dns_cache_config %v: denial of %s = %t, want %t", name, raw, got, want)
 			}
 		}
 	}

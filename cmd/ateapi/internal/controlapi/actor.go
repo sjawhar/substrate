@@ -109,6 +109,9 @@ func (s *ServiceImpl) CreateActor(ctx context.Context, inActor *ateapi.Actor) (*
 		if err != nil {
 			return nil, err
 		}
+		if inActor.GetSourceTag() != nil && !tagCloneEnabled {
+			return nil, apierror.Unimplemented("Creating an actor from an explicit tag requires the barriers build")
+		}
 	}
 
 	atespace := inActor.GetMetadata().GetAtespace()
