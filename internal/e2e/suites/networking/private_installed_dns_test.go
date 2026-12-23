@@ -101,6 +101,7 @@ func TestInstalledActorDNSAddressFiltering(t *testing.T) {
 
 	runPath := func(t *testing.T, p dnsPath, control, retireFlip bool) {
 		t.Helper()
+		admin := installedDNSAdmin(t, config)
 		host := p.flip
 		if control {
 			host = p.control
@@ -119,7 +120,6 @@ func TestInstalledActorDNSAddressFiltering(t *testing.T) {
 		waitForRouteReady(t, "installed DNS probe readiness", func() (*http.Response, error) {
 			return router.Get(t.Context(), ref, "/healthz")
 		})
-		admin := installedDNSAdmin(t, config)
 		fetch := func(ctx context.Context, host string) (installedDNSFetch, error) {
 			port := strconv.Itoa(int(p.port))
 			query := url.Values{
@@ -623,23 +623,34 @@ func installedDNSAdmin(t *testing.T, config *rest.Config) privateDNSProxy {
 	t.Helper()
 	client := e2e.GetClients().K8s
 	ns := e2e.SystemNamespace()
-	pods, err := client.CoreV1().Pods(ns).List(t.Context(), metav1.ListOptions{LabelSelector: "app=atenet-egress"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	var podName string
-	for i := range pods.Items {
-		pod := &pods.Items[i]
-		if pod.DeletionTimestamp == nil && portforward.IsPodReady(pod) {
-			if podName != "" {
-				t.Fatal("DNS proof requires one ready installed gateway")
-			}
-			podName = pod.Name
+	var live []string
+	err := wait.PollUntilContextTimeout(t.Context(), 250*time.Millisecond, time.Minute, true, func(ctx context.Context) (bool, error) {
+		pods, err := client.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: "app=atenet-egress"})
+		if err != nil {
+			return false, err
 		}
+		live = live[:0]
+		podName = ""
+		for i := range pods.Items {
+			pod := &pods.Items[i]
+			if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+				continue
+			}
+			live = append(live, pod.Name)
+			if portforward.IsPodReady(pod) {
+				podName = pod.Name
+			}
+		}
+		// A Deployment can report rollout complete while a terminating
+		// gateway still serves traffic. Start the actor only after the
+		// gateway we measure is the only one that can serve it.
+		return len(live) == 1 && podName != "", nil
+	})
+	if err != nil {
+		t.Fatalf("waiting for one live and ready installed egress gateway (live pods: %v): %v", live, err)
 	}
-	if podName == "" {
-		t.Fatal("no ready installed egress gateway")
-	}
+	t.Logf("reading installed DNS counters from %s", podName)
 	port, stop, err := portforward.PodPortForward(t.Context(), config, client, ns, podName, 15000)
 	if err != nil {
 		t.Fatal(err)
