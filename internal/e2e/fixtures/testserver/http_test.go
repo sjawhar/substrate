@@ -38,6 +38,24 @@ import (
 	"go.ate.dev/substrate/internal/actoridjwt"
 )
 
+func TestHeartbeatOutlivesOriginWriteDeadline(t *testing.T) {
+	server := httptest.NewUnstartedServer(newHTTPHandler(""))
+	server.Config.WriteTimeout = 300 * time.Millisecond
+	server.Start()
+	defer server.Close()
+	client := &http.Client{Timeout: 5 * time.Second}
+	response, err := client.Get(server.URL + "/heartbeat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	const want = "heartbeat\nheartbeat\n"
+	got := make([]byte, len(want))
+	if _, err := io.ReadFull(response.Body, got); err != nil || string(got) != want {
+		t.Fatalf("origin closed before sending its second heartbeat: %q, %v", got, err)
+	}
+}
+
 func TestHTTPHandlerDefaultsToEmptyHealthz(t *testing.T) {
 	server := startOriginServer(t, newHTTPHandler(""), "", "")
 

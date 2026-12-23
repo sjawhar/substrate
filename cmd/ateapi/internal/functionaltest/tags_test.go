@@ -789,6 +789,12 @@ func TestCreateTag_PreservesSnapshotCapabilities(t *testing.T) {
 		ActorTemplate: tmplRef,
 		SourceTag:     tagRef,
 	}})
+	if !tagCloneExpected {
+		if status.Code(err) != codes.Unimplemented {
+			t.Fatalf("CreateActor from tag in the plain build = %v, want Unimplemented", err)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatalf("CreateActor from tag: %v", err)
 	}

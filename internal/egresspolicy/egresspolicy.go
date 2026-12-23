@@ -65,6 +65,8 @@ type Decision struct {
 	// TLSEffects are the deciding https rule's upstream TLS settings, when it
 	// declares any. Nil otherwise.
 	TLSEffects *ateapi.HttpsUpstreamTlsEffects
+	// AllowPrivateAddresses reports whether the deciding rule opts in.
+	AllowPrivateAddresses bool
 }
 
 // Policy is an EgressPolicy with its patterns and ports parsed once, ready to
@@ -86,10 +88,11 @@ type compiledRule struct {
 	protocol protocol
 	patterns []HostnamePattern
 	// ports the rule names; anyPort when it names all of them.
-	ports      []uint16
-	anyPort    bool
-	effects    *ateapi.HttpRuleEffects
-	tlsEffects *ateapi.HttpsUpstreamTlsEffects
+	ports                 []uint16
+	anyPort               bool
+	effects               *ateapi.HttpRuleEffects
+	tlsEffects            *ateapi.HttpsUpstreamTlsEffects
+	allowPrivateAddresses bool
 }
 
 // Ports read for an http or https rule that names none. ateapi fills these
@@ -120,14 +123,17 @@ func Compile(policy *ateapi.EgressPolicy) (*Policy, []error) {
 			cr.protocol, cr.effects = protocolHTTP, rule.GetHttp().GetEffects()
 			member = "http"
 			raw, ports, defaultPort = rule.GetHttp().GetHostnames(), rule.GetHttp().GetPorts(), defaultHTTPPort
+			cr.allowPrivateAddresses = rule.GetHttp().GetPrivateAddresses() == ateapi.PrivateAddresses_PRIVATE_ADDRESSES_ALLOW
 		case rule.GetHttps() != nil:
 			cr.protocol, cr.effects, cr.tlsEffects = protocolHTTPS, rule.GetHttps().GetEffects(), rule.GetHttps().GetTlsEffects()
 			member = "https"
 			raw, ports, defaultPort = rule.GetHttps().GetHostnames(), rule.GetHttps().GetPorts(), defaultHTTPSPort
+			cr.allowPrivateAddresses = rule.GetHttps().GetPrivateAddresses() == ateapi.PrivateAddresses_PRIVATE_ADDRESSES_ALLOW
 		case rule.GetTlsPassthrough() != nil:
 			cr.protocol = protocolTLSPassthrough
 			member = "tls_passthrough"
 			raw, ports = rule.GetTlsPassthrough().GetHostnames(), rule.GetTlsPassthrough().GetPorts()
+			cr.allowPrivateAddresses = rule.GetTlsPassthrough().GetPrivateAddresses() == ateapi.PrivateAddresses_PRIVATE_ADDRESSES_ALLOW
 		default:
 			compiled.rules = append(compiled.rules, cr)
 			continue
@@ -137,6 +143,9 @@ func Compile(policy *ateapi.EgressPolicy) (*Policy, []error) {
 			if err != nil {
 				errs = append(errs, fmt.Errorf("rules[%d].%s.hostnames: %w", i, member, err))
 				continue
+			}
+			if pattern.rank() != rankExact {
+				cr.allowPrivateAddresses = false
 			}
 			cr.patterns = append(cr.patterns, pattern)
 		}
@@ -186,11 +195,12 @@ const (
 // match specificity (exact before wildcard before "*", explicit ports before
 // any_port, ties in policy order).
 type Rule struct {
-	Pattern    string   `json:"pattern"`
-	Protocol   Protocol `json:"protocol"`
-	Ports      []uint16 `json:"ports,omitempty"`
-	AnyPort    bool     `json:"any_port,omitempty"`
-	HasEffects bool     `json:"has_effects,omitempty"`
+	Pattern               string   `json:"pattern"`
+	Protocol              Protocol `json:"protocol"`
+	Ports                 []uint16 `json:"ports,omitempty"`
+	AnyPort               bool     `json:"any_port,omitempty"`
+	HasEffects            bool     `json:"has_effects,omitempty"`
+	AllowPrivateAddresses bool     `json:"allow_private_addresses,omitempty"`
 }
 
 func buildDataplaneRules(compiled []compiledRule) []Rule {
@@ -221,11 +231,12 @@ func buildDataplaneRules(compiled []compiledRule) []Rule {
 		for _, pattern := range rule.patterns {
 			entries = append(entries, ranked{
 				rule: Rule{
-					Pattern:    pattern.String(),
-					Protocol:   proto,
-					Ports:      ports,
-					AnyPort:    rule.anyPort,
-					HasEffects: hasEffects,
+					Pattern:               pattern.String(),
+					Protocol:              proto,
+					Ports:                 ports,
+					AnyPort:               rule.anyPort,
+					HasEffects:            hasEffects,
+					AllowPrivateAddresses: rule.allowPrivateAddresses,
 				},
 				rank: matchRank{name: pattern.rank(), port: rule.portRank()},
 			})
@@ -282,7 +293,10 @@ func (p *Policy) EvaluateRequest(dest Destination, decrypted bool) Decision {
 		}
 		rank := matchRank{name: name, port: rule.portRank()}
 		if best.RuleIndex == -1 || rank.beats(bestRank) {
-			best, bestRank = Decision{Allowed: true, RuleIndex: i, Effects: rule.effects, TLSEffects: rule.tlsEffects}, rank
+			best, bestRank = Decision{
+				Allowed: true, RuleIndex: i, Effects: rule.effects, TLSEffects: rule.tlsEffects,
+				AllowPrivateAddresses: rule.allowPrivateAddresses,
+			}, rank
 		}
 	}
 	return best

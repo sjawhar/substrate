@@ -74,6 +74,21 @@ func EgressAllowPassthroughOnPorts(ports []int32, patterns ...string) *ateapi.Eg
 	}
 }
 
+// EgressAllowPrivateOrigin opts an exact-host rule into private addresses and
+// returns the same rule.
+func EgressAllowPrivateOrigin(rule *ateapi.EgressRule) *ateapi.EgressRule {
+	const allow = ateapi.PrivateAddresses_PRIVATE_ADDRESSES_ALLOW
+	switch {
+	case rule.Http != nil:
+		rule.Http.PrivateAddresses = allow
+	case rule.Https != nil:
+		rule.Https.PrivateAddresses = allow
+	case rule.TlsPassthrough != nil:
+		rule.TlsPassthrough.PrivateAddresses = allow
+	}
+	return rule
+}
+
 // EgressInjectHeader is an https rule (see EgressAllowHTTPS) that also carries
 // a replace_headers effect: on a match, the gateway resolves credentialURI
 // through its credential provider and replaces header with prefix plus the

@@ -31,6 +31,8 @@ pub const ATE_EGRESS_FILTER_CHAIN_MITM: &str = "mitm";
 
 /// Verdict for TLS a tls_passthrough rule allows.
 pub const ATE_EGRESS_FILTER_CHAIN_PASSTHROUGH: &str = "passthrough";
+const ATE_EGRESS_FILTER_CHAIN_PASSTHROUGH_PRIVATE: &str = "passthrough_private";
+const ATE_EGRESS_ADDRESS_SCOPE: &[u8] = b"dev.ate.egress.address_scope";
 
 /// Verdict for anything that is not TLS.
 pub const ATE_EGRESS_FILTER_CHAIN_CLEARTEXT: &str = "cleartext";
@@ -54,19 +56,22 @@ pub fn transport_verdict(transport: Option<&str>) -> Option<&'static str> {
   }
 }
 
-/// Returns the filter chain verdict for the first TLS rule matching `sni` and `port`, or denied.
-pub fn tls_verdict(
+fn tls_route(
   policy: Option<&EgressPolicy>,
   sni: Option<&str>,
   port: Option<u16>,
-) -> &'static str {
-  let (Some(policy), Some(sni), Some(port)) = (policy, sni, port) else {
-    return ATE_EGRESS_FILTER_CHAIN_DENIED;
-  };
-  match policy.match_tls_sni(sni, port).map(|r| r.protocol) {
-    Some(Protocol::Https) => ATE_EGRESS_FILTER_CHAIN_MITM,
-    Some(Protocol::TlsPassthrough) => ATE_EGRESS_FILTER_CHAIN_PASSTHROUGH,
-    _ => ATE_EGRESS_FILTER_CHAIN_DENIED,
+) -> (&'static str, bool) {
+  let rule = policy.zip(sni.zip(port)).and_then(|(p, (sni, port))| p.match_tls_sni(sni, port));
+  match rule {
+    Some(rule) if rule.protocol == Protocol::Https => (ATE_EGRESS_FILTER_CHAIN_MITM, rule.allow_private_addresses),
+    Some(rule) if rule.protocol == Protocol::TlsPassthrough => {
+      if rule.allow_private_addresses {
+        (ATE_EGRESS_FILTER_CHAIN_PASSTHROUGH_PRIVATE, true)
+      } else {
+        (ATE_EGRESS_FILTER_CHAIN_PASSTHROUGH, false)
+      }
+    }
+    _ => (ATE_EGRESS_FILTER_CHAIN_DENIED, false),
   }
 }
 
@@ -106,12 +111,15 @@ impl<ELF: EnvoyListenerFilter> ListenerFilter<ELF> for EgressPolicyFilter {
               .get_filter_state_bytes(ATE_POLICY_EGRESS_HASH)
               .and_then(|v| std::str::from_utf8(v.as_slice()).ok()?.parse::<u64>().ok());
             let policy = hash.and_then(|h| GlobalEgressPolicyStore::get_local_store_ref().lookup_by_hash(h));
-            let verdict = tls_verdict(policy.as_deref(), sni, port);
+            let (verdict, allow_private) = tls_route(policy.as_deref(), sni, port);
             envoy_log_trace!(
               "egress policy: sni={:?} port={:?} chain={}",
               sni,
               port,
               verdict
+            );
+            envoy_filter.set_filter_state_bytes(
+              ATE_EGRESS_ADDRESS_SCOPE, if allow_private { b"private" } else { b"public" },
             );
             verdict
           }
@@ -149,6 +157,10 @@ mod tests {
     EnvoyBuffer, MockEnvoyListenerFilter, MockEnvoyListenerFilterConfig,
   };
 
+  fn tls_verdict(policy: Option<&EgressPolicy>, sni: Option<&str>, port: Option<u16>) -> &'static str {
+    tls_route(policy, sni, port).0
+  }
+
   fn https_policy(rules: &[&str], ports: &[u16]) -> EgressPolicy {
     EgressPolicy::from_rules(
       rules
@@ -159,6 +171,7 @@ mod tests {
           ports: ports.to_vec(),
           any_port: false,
           has_effects: false,
+          allow_private_addresses: false,
         })
         .collect(),
     )
@@ -218,6 +231,7 @@ mod tests {
         ports: vec![443],
         any_port: false,
         has_effects: false,
+        allow_private_addresses: false,
       },
       PolicyRule {
         pattern: "pinned.example.com".to_string(),
@@ -225,6 +239,7 @@ mod tests {
         ports: vec![443],
         any_port: false,
         has_effects: false,
+        allow_private_addresses: false,
       },
       PolicyRule {
         pattern: "*.example.com".to_string(),
@@ -232,6 +247,7 @@ mod tests {
         ports: vec![443],
         any_port: false,
         has_effects: false,
+        allow_private_addresses: false,
       },
     ]);
     assert_eq!(
@@ -267,6 +283,7 @@ mod tests {
     authority: Option<&'static [u8]>,
     hash_state: Option<Vec<u8>>,
     want: &'static str,
+    scope: &'static [u8],
   ) {
     let config = new_filter_config();
     let mut mock_filter = MockEnvoyListenerFilter::new();
@@ -286,6 +303,11 @@ mod tests {
       .returning(move |_| hash_state.as_deref().map(EnvoyBuffer::new));
     mock_filter
       .expect_set_filter_state_bytes()
+      .withf(move |key, value| key == ATE_EGRESS_ADDRESS_SCOPE && value == scope)
+      .times(1)
+      .returning(|_, _| true);
+    mock_filter
+      .expect_set_filter_state_bytes()
       .withf(move |key, value| key == ATE_EGRESS_FILTER_CHAIN && value == want.as_bytes())
       .times(1)
       .returning(|_, _| true);
@@ -303,6 +325,16 @@ mod tests {
     policy: Option<EgressPolicy>,
     want: &'static str,
   ) {
+    assert_tls_scope(sni, authority, policy, want, b"public");
+  }
+
+  fn assert_tls_scope(
+    sni: Option<&'static [u8]>,
+    authority: Option<&'static [u8]>,
+    policy: Option<EgressPolicy>,
+    want: &'static str,
+    scope: &'static [u8],
+  ) {
     GlobalEgressPolicyStore::get_local_store().clear();
     let _pinned = policy.as_ref().map(|_| ());
     let (rc, hash_state) = match policy {
@@ -314,7 +346,7 @@ mod tests {
       }
       None => (None, None),
     };
-    assert_tls_verdict_with_state(sni, authority, hash_state, want);
+    assert_tls_verdict_with_state(sni, authority, hash_state, want, scope);
     drop(rc);
     GlobalEgressPolicyStore::get_local_store().clear();
   }
@@ -360,6 +392,35 @@ mod tests {
 
   fn google_rules() -> EgressPolicy {
     https_policy(&["api.google.com", "*.google.com"], &[443])
+  }
+
+  #[test]
+  fn test_on_accept_uses_private_passthrough_only_for_the_exact_rule() {
+    let rules = serde_json::from_str(r#"[
+      {"pattern":"internal.example.com","protocol":"tls_passthrough","ports":[443],"allow_private_addresses":true},
+      {"pattern":"*","protocol":"tls_passthrough","ports":[443]}
+    ]"#).unwrap();
+    assert_tls_scope(
+      Some(b"internal.example.com"),
+      Some(b"10.0.0.2:443"),
+      Some(EgressPolicy::from_rules(rules)),
+      ATE_EGRESS_FILTER_CHAIN_PASSTHROUGH_PRIVATE,
+      b"private",
+    );
+  }
+
+  #[test]
+  fn test_on_accept_records_private_scope_for_inspected_tls() {
+    let rules = serde_json::from_str(r#"[
+      {"pattern":"internal.example.com","protocol":"https","ports":[443],"allow_private_addresses":true}
+    ]"#).unwrap();
+    assert_tls_scope(
+      Some(b"internal.example.com"),
+      Some(b"10.0.0.2:443"),
+      Some(EgressPolicy::from_rules(rules)),
+      ATE_EGRESS_FILTER_CHAIN_MITM,
+      b"private",
+    );
   }
 
   #[test]
@@ -435,12 +496,14 @@ mod tests {
       Some(b"93.184.216.34:443"),
       Some(b"not-a-hash".to_vec()),
       ATE_EGRESS_FILTER_CHAIN_DENIED,
+      b"public",
     );
     assert_tls_verdict_with_state(
       Some(b"api.google.com"),
       Some(b"93.184.216.34:443"),
       Some(b"9999999999999999999".to_vec()),
       ATE_EGRESS_FILTER_CHAIN_DENIED,
+      b"public",
     );
     assert_tls_verdict(
       Some(b"api.google.com"),

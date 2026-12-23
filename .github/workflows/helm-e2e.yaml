@@ -75,6 +75,7 @@ jobs:
             --set core.sandboxConfigs.microvm.assetBucket=s3://ate-snapshots
           demo-suffix: -microvm
     env:
+      GOFLAGS: -tags=barriers
       KIND_NODE_IMAGE: ${{ matrix.node-image }}
       IMAGE_TAG: ci
       VALUES_OVERLAY: hack/e2e-chart-values

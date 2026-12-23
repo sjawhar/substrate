@@ -348,6 +348,7 @@ mod tests {
           ports: vec![443],
           any_port: false,
           has_effects: false,
+          allow_private_addresses: false,
         },
         PolicyRule {
           pattern: "*.example.com".to_string(),
@@ -355,6 +356,7 @@ mod tests {
           ports: Vec::new(),
           any_port: true,
           has_effects: false,
+          allow_private_addresses: false,
         },
       ]
     );
@@ -528,6 +530,7 @@ mod tests {
       ports: vec![443],
       any_port: false,
       has_effects: false,
+      allow_private_addresses: false,
     }]));
     {
       let mut store = GlobalEgressPolicyStore::get_local_store();
@@ -599,6 +602,7 @@ mod tests {
       ports: vec![443],
       any_port: false,
       has_effects: false,
+      allow_private_addresses: false,
     }]);
     colliding_existing.hash = colliding_hash;
     {

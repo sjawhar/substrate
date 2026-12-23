@@ -91,6 +91,12 @@ VERSION=v0.3.0 KO_DEFAULTPLATFORMS=linux/amd64,linux/arm64 \
 
 The images are built from the work tree, so it must hold the tag and nothing else. The build needs Go, `ko` (which `ate-setup` runs from `hack/tools/ko`), and `docker buildx` for `envoy-dataplane`. A multi-platform push needs a builder that supports it, such as one made with `docker buildx create --driver docker-container --use`; the default `docker` driver supports it only with the containerd image store.
 
+An `ateapi` binary built with `-tags barriers` accepts `kubectl ate create
+actor --tag` for staging tests. Take the tag from a suspended fixture in the
+same atespace and use its original template, without external volumes. The
+plain build refuses explicit source tags. This does not change how a template's
+golden snapshot seeds an actor.
+
 ## Release chart
 
 After the images, the `images` job publishes `charts/substrate` as `oci://ghcr.io/agent-substrate/substrate/charts/substrate`. The chart has the chart version `X.Y.Z-preview` and the appVersion `vX.Y.Z`, so its image tags default to the images of the release. A release candidate `vX.Y.Z-rc.N` gives `X.Y.Z-rc.N-preview`. The `-preview` suffix marks the chart as not stable, and it is dropped when the chart is. The chart in `charts/` keeps version 0.1.0; [`publish-charts.sh`](../../.github/scripts/release/publish-charts.sh) sets the versions when it packages it. `examples/substrate-dev` is not published.
