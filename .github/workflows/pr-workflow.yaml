@@ -76,6 +76,8 @@ jobs:
           --jsonfile "${ARTIFACTS}/unit.json" \
           --format pkgname-and-test-fails --format-hide-empty-pkg \
           -- -race ./...
+    - name: Test staging clone API
+      run: go test -race -tags barriers ./cmd/ateapi/internal/functionaltest -run '^(TestCreateActor_FromTag.*|TestCreateActor_FromDataTagOfAnotherTemplate|TestCreateActor_FromPendingTag)$'
     # tools/apitool has its own module so we need to run it explicitly.
     # run-tool.sh resolves the repo root itself, so it works from the subdir.
     - name: apitool tests
@@ -280,6 +282,7 @@ jobs:
         - preview: 'on'
           ip_family: dual
     env:
+      GOFLAGS: -tags=barriers
       IP_FAMILY: ${{ matrix.ip_family }}
       E2E_ATENET_DATAPLANE: ${{ matrix.dataplane }}
       # Apply the e2e test component (short atelet snapshot delays) during the
