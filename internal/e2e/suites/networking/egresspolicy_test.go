@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +57,7 @@ func TestActorEgressPolicyDeniesUnlistedHost(t *testing.T) {
 	target := e2e.DeployServerPod(t, ctx, origin)
 	allowed := fmt.Sprintf("%s.%s.svc.cluster.local", origin.Name, target.Namespace)
 
-	_, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-policy", e2e.EgressFixture(), e2e.EgressAllowHTTP(allowed))
+	_, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-policy", e2e.EgressFixture(), e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTP(allowed)))
 	router := mustRouterClient(t, ctx)
 	defer router.Close()
 	actorRef := resources.ActorRef{Atespace: networkingAtespace, Name: actorName}
@@ -120,8 +121,8 @@ func TestActorEgressHTTPSByHostname(t *testing.T) {
 	// resolution succeeds while port 443 TLS rules still match only SvcName().
 	_, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-sni", e2e.EgressFixture(),
 		e2e.EgressAllowHTTP(mitm.SvcName()+".cluster.local", passthrough.SvcName()+".cluster.local"),
-		e2e.EgressAllowHTTPS(mitm.SvcName()),
-		e2e.EgressAllowPassthrough(passthrough.SvcName()),
+		e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTPS(mitm.SvcName())),
+		e2e.EgressAllowPrivateOrigin(e2e.EgressAllowPassthrough(passthrough.SvcName())),
 	)
 	router := mustRouterClient(t, ctx)
 	defer router.Close()
@@ -204,7 +205,9 @@ func TestActorEgressPassthroughPolicyRefresh(t *testing.T) {
 		TLSPort:    443,
 	}, true)
 
-	_, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-passthrough-refresh", e2e.EgressFixture(), e2e.EgressAllowPassthrough("*"))
+	_, actorName, _ := createAndResumeActorWithEgress(t, ctx, "egress-passthrough-refresh", e2e.EgressFixture(),
+		e2e.EgressAllowPrivateOrigin(e2e.EgressAllowPassthrough(origin.SvcName()+".cluster.local")),
+	)
 	router := mustRouterClient(t, ctx)
 	defer router.Close()
 	actorRef := resources.ActorRef{Atespace: networkingAtespace, Name: actorName}
@@ -338,8 +341,8 @@ func TestActorEgressPendingPlaintextHeadersDoNotBlockMITM(t *testing.T) {
 
 	actorAtespace, actorName, _ := createAndResumeActorWithEgress(
 		t, ctx, "egress-slow-headers", e2e.EgressFixture(),
-		e2e.EgressAllowHTTPS(mitm.SvcName(), mitm.SvcName()+".cluster.local"),
-		e2e.EgressAllowHTTP(plaintext.SvcName(), plaintext.SvcName()+".cluster.local"),
+		e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTPS(mitm.SvcName(), mitm.SvcName()+".cluster.local")),
+		e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTP(plaintext.SvcName(), plaintext.SvcName()+".cluster.local")),
 	)
 	router := mustRouterClient(t, ctx)
 	defer router.Close()
@@ -403,14 +406,17 @@ func TestActorDNSRequiresPolicy(t *testing.T) {
 	}
 	t.Logf("lookup was denied as expected: %s", body)
 
-	// The relay fetches the policy again within seconds, so the retries below
-	// see it. A wildcard rule covering the target namespace's Services allows
-	// name while still refusing an unlisted host.
+	// A private Service name can pass the wildcard DNS rule even when the
+	// Envoy gateway will not dial its address.
 	wildcard := fmt.Sprintf("*.%s.svc.cluster.local", target.Namespace)
 	e2e.EnsureEgressPolicy(t, ctx, e2e.GetClients(), actorRef.ToObjectRef(), e2e.EgressAllowHTTP(wildcard))
-	status, body = fetchThroughEgressActorUntil(t, ctx, router, actorRef, url, reached)
-	if status != http.StatusOK {
-		t.Fatalf("fetch of %s after the actor was given a policy returned HTTP %d, want 200; body: %s", url, status, body)
+	want := http.StatusForbidden
+	if os.Getenv(e2e.AtenetDataplaneEnv) == "agentgateway" {
+		want = http.StatusOK
+	}
+	status, body = fetchThroughEgressActorUntil(t, ctx, router, actorRef, url, func(status int, _ []byte) bool { return status == want })
+	if status != want || (want == http.StatusForbidden && !strings.Contains(decodeEgressFetch(t, body).Body, "private or denied address")) {
+		t.Fatalf("fetch of %s after wildcard DNS admission returned HTTP %d, want %d from the gateway; body: %s", url, status, want, body)
 	}
 
 	const unlisted = "unlisted.example.com"
@@ -438,7 +444,7 @@ func TestActorEgressHTTPSHostMismatchMITM(t *testing.T) {
 	mitm := e2e.DeployServerPod(t, ctx, egressHTTPSTarget("mitm-origin", mitmBody))
 	_, actorName, _ := createAndResumeActorWithEgress(
 		t, ctx, "egress-host-mismatch", e2e.EgressFixture(),
-		e2e.EgressAllowHTTPS(mitm.SvcName(), mitm.SvcName()+".cluster.local"),
+		e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTPS(mitm.SvcName(), mitm.SvcName()+".cluster.local")),
 	)
 	router := mustRouterClient(t, ctx)
 	defer router.Close()
@@ -483,7 +489,7 @@ func TestActorEgressPolicyChangeToDenyAfterCacheExpiry(t *testing.T) {
 	mitm := e2e.DeployServerPod(t, ctx, egressHTTPSTarget("mitm-origin", mitmBody))
 	_, actorName, _ := createAndResumeActorWithEgress(
 		t, ctx, "egress-policy-change", e2e.EgressFixture(),
-		e2e.EgressAllowHTTPS(mitm.SvcName(), mitm.SvcName()+".cluster.local"),
+		e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTPS(mitm.SvcName(), mitm.SvcName()+".cluster.local")),
 	)
 	router := mustRouterClient(t, ctx)
 	defer router.Close()

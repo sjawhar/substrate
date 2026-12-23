@@ -68,7 +68,8 @@ type fetchRequest struct {
 	HTTP1  bool   `json:"http1,omitempty"`
 	// Host, when set, overrides the outbound HTTP request's Host header
 	// without changing the dial destination or TLS SNI derived from URL.
-	Host string `json:"host,omitempty"`
+	Host    string            `json:"host,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 type fetchResponse struct {
@@ -204,6 +205,9 @@ func newHandler(client *http.Client) http.Handler {
 		if input.Host != "" {
 			outbound.Host = input.Host
 		}
+		for name, value := range input.Headers {
+			outbound.Header.Set(name, value)
+		}
 		if traceparent := r.Header.Get("traceparent"); traceparent != "" {
 			outbound.Header.Set("traceparent", traceparent)
 		}
@@ -244,7 +248,114 @@ func newHandler(client *http.Client) http.Handler {
 	mux.HandleFunc("/websocket", handleWebSocket)
 	mux.HandleFunc("/grpc", handleGRPC)
 	mux.HandleFunc("/connect", handleConnect)
+	mux.HandleFunc("/hold-egress", holdEgressStream())
 	return mux
+}
+
+type heldEgressStatus struct {
+	Heartbeats int    `json:"heartbeats"`
+	Closed     bool   `json:"closed"`
+	Error      string `json:"error,omitempty"`
+}
+
+// holdEgressStream lets the installed egress test observe a request across an
+// ingress router rollout. The outbound stream outlives the POST that starts it.
+func holdEgressStream() http.HandlerFunc {
+	var mu sync.Mutex
+	var status heldEgressStatus
+	var started bool
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			mu.Lock()
+			snapshot := status
+			mu.Unlock()
+			writeJSON(w, http.StatusOK, snapshot)
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "GET, POST")
+			http.Error(w, "method must be GET or POST", http.StatusMethodNotAllowed)
+			return
+		}
+		var input struct {
+			URL string `json:"url"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
+		if err := decoder.Decode(&input); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := validateURL(input.URL); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+		if started {
+			http.Error(w, "stream already started", http.StatusConflict)
+			return
+		}
+		// Bound abandoned probes without counting expiration as tunnel closure.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Minute)
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, input.URL, nil)
+		if err != nil {
+			cancel()
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		request.Close = true
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = nil
+		transport.ResponseHeaderTimeout = requestTimeout
+		client := &http.Client{
+			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+		response, err := client.Do(request)
+		if err != nil {
+			cancel()
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		if response.StatusCode != http.StatusOK {
+			response.Body.Close()
+			cancel()
+			http.Error(w, "heartbeat request returned "+response.Status, response.StatusCode)
+			return
+		}
+		started = true
+		go func() {
+			defer cancel()
+			defer response.Body.Close()
+			heartbeats := bufio.NewScanner(response.Body)
+			for heartbeats.Scan() {
+				mu.Lock()
+				if heartbeats.Text() != "heartbeat" {
+					status.Error = "invalid origin heartbeat"
+					mu.Unlock()
+					return
+				}
+				status.Heartbeats++
+				mu.Unlock()
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if ctx.Err() != nil {
+				status.Error = ctx.Err().Error()
+				return
+			}
+			status.Closed = true
+			if err := heartbeats.Err(); err != nil {
+				status.Error = err.Error()
+			} else {
+				status.Error = io.EOF.Error()
+			}
+		}()
+		w.WriteHeader(http.StatusAccepted)
+	}
 }
 
 func handleSlowHeaders(headerDelay time.Duration) http.HandlerFunc {

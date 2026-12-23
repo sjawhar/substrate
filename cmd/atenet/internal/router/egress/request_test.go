@@ -24,6 +24,7 @@ import (
 	envoy_type "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"go.ate.dev/substrate/api/ateapi/v1"
@@ -209,6 +210,8 @@ func TestRequestLegAnswersTheNameToDial(t *testing.T) {
 		leg       string
 		authority string
 		want      string
+		scope     string
+		headers   map[string]string
 	}{
 		{name: "hostname", leg: extproc.EgressCleartextFilterChainName, authority: "api.example.com", want: "api.example.com"},
 		{name: "hostname as matched", leg: extproc.EgressCleartextFilterChainName, authority: "API.Example.com.", want: "api.example.com"},
@@ -218,14 +221,41 @@ func TestRequestLegAnswersTheNameToDial(t *testing.T) {
 		{name: "ipv4-mapped literal", leg: extproc.EgressCleartextFilterChainName, authority: "[::ffff:203.0.113.9]", want: "203.0.113.9"},
 		// Envoy would read an unbracketed IPv6 literal's last group as a port.
 		{name: "ipv6 literal with a port", leg: extproc.EgressCleartextFilterChainName, authority: "[2001:db8::7]:8080", want: "[2001:db8::7]"},
+		{name: "private exact HTTP beats public wildcard", leg: extproc.EgressCleartextFilterChainName, authority: "private.example.com", want: "private.example.com", scope: "private"},
+		{name: "private exact HTTPS beats public wildcard", leg: extproc.EgressTLSMITMFilterChainName, authority: "private.example.com", want: "private.example.com", scope: "private"},
+		{
+			name: "public rule ignores actor scope and cluster headers", leg: extproc.EgressCleartextFilterChainName,
+			authority: "api.example.com", want: "api.example.com",
+			headers: map[string]string{"address_scope": "private", "x-ate-egress-cluster": "egress_forward_proxy_cleartext_private"},
+		},
 	}
-	h := policyHandler(combined(httpPolicy("*"), httpsPolicy("*")))
+	policy := new(ateapi.EgressPolicy)
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal([]byte(`{
+		"rules": [
+			{"http":{"hostnames":["*"]}},
+			{"https":{"hostnames":["*"]}},
+			{"http":{"hostnames":["private.example.com"],"privateAddresses":2}},
+			{"https":{"hostnames":["private.example.com"],"privateAddresses":2}}
+		]
+	}`), policy); err != nil {
+		t.Fatal(err)
+	}
+	h := policyHandler(policy)
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			res, err := h.HandleRequestHeaders(context.Background(), innerMetadata(tc.leg, "GET", tc.authority, nil))
+			md := innerMetadata(tc.leg, "GET", tc.authority, nil)
+			maps.Copy(md.Headers, tc.headers)
+			res, err := h.HandleRequestHeaders(context.Background(), md)
 			wantDial(t, res, err, extproc.EgressDialName)
 			if got := hostOf(res); got != tc.want {
 				t.Errorf("host = %q, want %q", got, tc.want)
+			}
+			wantScope := tc.scope
+			if wantScope == "" {
+				wantScope = "public"
+			}
+			if got := res.DynamicMetadata.GetFields()[extproc.EgressMetadataNamespace].GetStructValue().GetFields()["address_scope"].GetStringValue(); got != wantScope {
+				t.Errorf("scope = %q, want %q", got, wantScope)
 			}
 		})
 	}

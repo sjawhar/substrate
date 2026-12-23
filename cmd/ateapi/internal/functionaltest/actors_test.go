@@ -3151,6 +3151,12 @@ func TestCreateActor_FromTagInAnotherAtespace(t *testing.T) {
 		t.Fatalf("UpdateTag: %v", err)
 	}
 	created, err := h.Control.CreateActor(t.Context(), &ateapi.CreateActorRequest{Actor: spec})
+	if !tagCloneExpected {
+		if status.Code(err) != codes.Unimplemented {
+			t.Fatalf("CreateActor from a published tag in the plain build = %v, want Unimplemented", err)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatalf("CreateActor from a published tag: %v", err)
 	}
@@ -3169,9 +3175,8 @@ func TestCreateActor_FromTagInAnotherAtespace(t *testing.T) {
 	}
 }
 
-// Creates an actor from a tag of a suspended actor and verifies that the whole
-// resource has the expected shape: SUSPENDED, naming the tag as its source,
-// and holding the tag's snapshot.
+// Creates an actor from a tag of a suspended actor in a barriers build.
+// The plain build refuses the same request without creating an actor.
 func TestCreateActor_FromTag(t *testing.T) {
 	t.Parallel()
 	h := harness.New(t)
@@ -3179,7 +3184,8 @@ func TestCreateActor_FromTag(t *testing.T) {
 	pool := h.CreateWorkerPool("pool1", nil)
 	h.AddWorker(pool, h.Node("a"))
 	tmpl := h.NewTemplate(as, pool)
-	tag := createTag(t, h, h.SuspendedActor(as, tmpl), "tag-a")
+	source := h.SuspendedActor(as, tmpl)
+	tag := createTag(t, h, source, "tag-a")
 	tagRef := &ateapi.ObjectRef{Atespace: as, Name: "tag-a"}
 	templateRef := &ateapi.ObjectRef{Atespace: as, Name: tmpl.GetMetadata().GetName()}
 
@@ -3188,8 +3194,23 @@ func TestCreateActor_FromTag(t *testing.T) {
 		ActorTemplate: templateRef,
 		SourceTag:     tagRef,
 	}})
+	if !tagCloneExpected {
+		if status.Code(err) != codes.Unimplemented {
+			t.Fatalf("CreateActor from a valid tag in the plain build = %v, want Unimplemented", err)
+		}
+		_, err := h.Control.GetActor(t.Context(), &ateapi.GetActorRequest{
+			Actor: &ateapi.ObjectRef{Atespace: as, Name: "clone"},
+		})
+		if status.Code(err) != codes.NotFound {
+			t.Fatalf("GetActor after refused clone = %v, want NotFound", err)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatalf("CreateActor: %v", err)
+	}
+	if created.GetMetadata().GetUid() == "" || created.GetMetadata().GetUid() == source.GetMetadata().GetUid() {
+		t.Fatal("the clone must receive its own UID")
 	}
 	snapshot := mutated(tag.GetStatus().GetSnapshot(), func(s *ateapi.Snapshot) {
 		s.ActorTemplateUid = tmpl.GetMetadata().GetUid()

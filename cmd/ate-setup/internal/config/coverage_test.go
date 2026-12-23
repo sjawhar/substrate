@@ -108,6 +108,8 @@ func valueFor(key string) string {
 		return CloudSQLIPTypePSC
 	case "atenet.egress.additionalExtprocService":
 		return "ns/svc:8080"
+	case "atenet.egress.deniedAddressRanges":
+		return "198.51.100.12/32,2001:db8::12/128"
 	case "ateapi.defaultEgressGatewayAddress":
 		return "egress.example.svc:443"
 	case "atenet.egress.credentialProvider":

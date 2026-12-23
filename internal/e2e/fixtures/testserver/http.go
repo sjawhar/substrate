@@ -86,6 +86,7 @@ func newHTTPHandler(body string) http.Handler {
 			_, _ = io.WriteString(w, body)
 		}
 	})
+	mux.HandleFunc("GET /heartbeat", serveHeartbeats)
 	mux.HandleFunc("/echoheaders", func(w http.ResponseWriter, r *http.Request) {
 		echoed := echoedHeaders{Headers: make(map[string]string, len(r.Header))}
 		for name, values := range r.Header {
@@ -129,6 +130,30 @@ func newHTTPHandler(body string) http.Handler {
 		}
 	})
 	return mux
+}
+
+func serveHeartbeats(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain")
+	flush := http.NewResponseController(w)
+	if err := flush.SetWriteDeadline(time.Time{}); err != nil {
+		http.Error(w, "could not clear the heartbeat write deadline", http.StatusInternalServerError)
+		return
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		if _, err := io.WriteString(w, "heartbeat\n"); err != nil {
+			return
+		}
+		if err := flush.Flush(); err != nil {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func clientCertificateOf(r *http.Request) clientCertificate {

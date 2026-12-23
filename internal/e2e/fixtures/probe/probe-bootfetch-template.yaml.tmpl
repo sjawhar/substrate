@@ -59,6 +59,7 @@ goldenEgressPolicy:
   rules:
   - https:
       hostnames: ["${BOOT_FETCH_HOST}", "${BOOT_FETCH_HOST}.cluster.local"]
+      privateAddresses: PRIVATE_ADDRESSES_ALLOW
 resources:
   limits:
     cpuMillicores: 1000
