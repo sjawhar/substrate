@@ -17,6 +17,7 @@ package steps
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -62,8 +63,9 @@ spec:
 
 // csiDriverSpec is which drivers a --setup-csi value installs.
 type csiDriverSpec struct {
-	hostpath bool
-	nfs      bool
+	hostpath  bool
+	nfs       bool
+	nfsServer bool
 }
 
 // installsNothing reports whether the value selects no driver at all.
@@ -71,10 +73,11 @@ func (s csiDriverSpec) installsNothing() bool { return !s.hostpath && !s.nfs }
 
 // csiDrivers is every accepted --setup-csi value.
 var csiDrivers = map[string]csiDriverSpec{
-	"nfs":      {nfs: true},
-	"hostpath": {hostpath: true},
-	"both":     {hostpath: true, nfs: true},
-	"none":     {},
+	"nfs":             {nfs: true, nfsServer: true},
+	"nfs-driver-only": {nfs: true},
+	"hostpath":        {hostpath: true},
+	"both":            {hostpath: true, nfs: true, nfsServer: true},
+	"none":            {},
 }
 
 // ValidateCSIDriver reports whether driver names something --setup-csi accepts.
@@ -84,7 +87,7 @@ var csiDrivers = map[string]csiDriverSpec{
 // should not cost a credential fetch, let alone an install.
 func ValidateCSIDriver(driver string) error {
 	if _, ok := csiDrivers[driver]; !ok {
-		return fmt.Errorf("unknown CSI driver %q (valid options: nfs, hostpath, both, none)", driver)
+		return fmt.Errorf("unknown CSI driver %q (valid options: nfs, nfs-driver-only, hostpath, both, none)", driver)
 	}
 	return nil
 }
@@ -105,9 +108,9 @@ func (e *Env) CheckCSIDriver(driver string) error {
 	return nil
 }
 
-// SetupCSI installs the hostpath and NFS CSI drivers used by external volume
-// demos. The hostpath driver is Kind only: it is patched for the single-node
-// Kind layout and reaches into the node container over docker.
+// SetupCSI installs the selected NFS and hostpath CSI drivers. The hostpath
+// driver is patched for single-node Kind and reaches into the node container
+// over Docker.
 func (e *Env) SetupCSI(ctx context.Context, driver string) error {
 	log.Step("setup_csi")
 
@@ -136,7 +139,7 @@ func (e *Env) SetupCSI(ctx context.Context, driver string) error {
 		}
 	}
 	if spec.nfs {
-		return e.setupCSINFS(ctx)
+		return e.setupCSINFS(ctx, spec.nfsServer, os.DirFS("/proc"))
 	}
 	return nil
 }
@@ -423,19 +426,20 @@ spec:
               path: trust-bundle.pem
 `
 
-func (e *Env) setupCSINFS(ctx context.Context) error {
+func (e *Env) setupCSINFS(ctx context.Context, bundledServer bool, procFS fs.FS) error {
 	log.Step("setup_csi_nfs")
 
-	if err := checkNFSDSupport(); err != nil {
-		return err
+	if bundledServer {
+		if err := checkNFSDSupport(procFS); err != nil {
+			return err
+		}
+		log.Infof("Deploying the NFS server...")
+		if err := e.Kube.ApplyPath(ctx, e.Cfg.Path("hack", "csi", "nfs-server.yaml")); err != nil {
+			return err
+		}
 	}
 
 	deployDir := e.Cfg.Path("hack", "third_party", "csi-driver-nfs", "deploy")
-
-	log.Infof("Deploying the NFS server...")
-	if err := e.Kube.ApplyPath(ctx, e.Cfg.Path("hack", "csi", "nfs-server.yaml")); err != nil {
-		return err
-	}
 
 	// Before the driver: servicednssigner only issues the sidecar's certificate once a Service selects its pod.
 	log.Infof("Exposing the CSI NFS controller over a TLS Service...")
@@ -494,18 +498,23 @@ spec:
 		return fmt.Errorf("while patching the csi-nfs-controller Deployment: %w", err)
 	}
 
-	log.Infof("Waiting for the NFS server and CSI driver to be ready...")
-	if err := e.Kube.RolloutStatus(ctx, kube.KindDeployment, "default", "nfs-server", e.Cfg.WaitTimeout(BootstrapTimeout)); err != nil {
-		return err
+	if bundledServer {
+		log.Infof("Waiting for the NFS server to be ready...")
+		if err := e.Kube.RolloutStatus(ctx, kube.KindDeployment, "default", "nfs-server", e.Cfg.WaitTimeout(BootstrapTimeout)); err != nil {
+			return err
+		}
 	}
+	log.Infof("Waiting for the NFS CSI driver to be ready...")
 	if err := e.Kube.RolloutStatus(ctx, kube.KindDeployment, "kube-system", "csi-nfs-controller", e.Cfg.WaitTimeout(BootstrapTimeout)); err != nil {
 		return err
 	}
 	if err := e.Kube.RolloutStatus(ctx, kube.KindDaemonSet, "kube-system", "csi-nfs-node", e.Cfg.WaitTimeout(BootstrapTimeout)); err != nil {
 		return err
 	}
-	if err := e.deleteStorageClass(ctx, "csi-nfs-sc"); err != nil {
-		return err
+	if bundledServer {
+		if err := e.deleteStorageClass(ctx, "csi-nfs-sc"); err != nil {
+			return err
+		}
 	}
 
 	log.Infof("Restarting the atelet DaemonSet (if present)...")
@@ -515,8 +524,8 @@ spec:
 // checkNFSDSupport verifies the host kernel can serve NFS. The in-cluster NFS
 // server runs in a container on the host kernel, so without nfsd the driver
 // fails at mount time with a much less obvious error.
-func checkNFSDSupport() error {
-	filesystems, err := os.ReadFile("/proc/filesystems")
+func checkNFSDSupport(procFS fs.FS) error {
+	filesystems, err := fs.ReadFile(procFS, "filesystems")
 	if err != nil {
 		// Not Linux, or no procfs: nothing to check against.
 		return nil

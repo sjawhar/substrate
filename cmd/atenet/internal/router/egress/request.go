@@ -126,6 +126,10 @@ func (h *Handler) handleRequest(ctx context.Context, md *extproc.RequestMetadata
 		extproc.EgressDialKey:     extproc.EgressDialName,
 		extproc.EgressDialHostKey: dialHost(dest),
 	}
+	answer["address_scope"] = "public"
+	if decision.AllowPrivateAddresses {
+		answer["address_scope"] = "private"
+	}
 	if clientCert != nil {
 		answer[extproc.EgressClientCertKey] = string(clientCert.name)
 	}

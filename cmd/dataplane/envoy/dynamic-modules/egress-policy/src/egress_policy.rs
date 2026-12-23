@@ -130,6 +130,8 @@ pub struct PolicyRule {
   // True when this rule injects headers or a client certificate, so requests must go through ext_proc.
   #[serde(default)]
   pub has_effects: bool,
+  #[serde(default)]
+  pub allow_private_addresses: bool,
 }
 
 impl PolicyRule {
@@ -247,6 +249,7 @@ mod tests {
       ports: ports.to_vec(),
       any_port,
       has_effects,
+      allow_private_addresses: false,
     }
   }
 

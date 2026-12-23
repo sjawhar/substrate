@@ -78,6 +78,9 @@ func TestMicroVMClockAfterDelayedRestore(t *testing.T) {
 		Args: []string{"http", "--body=delayed restore clock"}, Port: 8080, TLSPort: 8443,
 	}, true)
 	logOriginCertificateValidity(t, ctx, target, rootCA, suspendBoundary)
+	https8443 := e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTPS(target.SvcName() + ".cluster.local"))
+	https8443.Https.Ports = &ateapi.Ports{Numbers: []int32{8443}}
+	e2e.EnsureEgressPolicy(t, ctx, clients, actorRef.ToObjectRef(), https8443)
 
 	if _, err := e2e.ResumeActorAwaitCapacity(t, ctx, clients, &ateapi.ResumeActorRequest{Actor: actorRef.ToObjectRef()}); err != nil {
 		t.Fatalf("ResumeActor: %v", err)

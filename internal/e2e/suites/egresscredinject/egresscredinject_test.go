@@ -237,7 +237,10 @@ func TestActorEgressCredentialInjection(t *testing.T) {
 		otherHTTPS.Https.Effects = otherEffect
 		otherHTTP.Http.Effects = otherEffect
 		// No rule allows stsHost: token_url does not require a matching https rule.
-		createAndResumeActorWithRules(t, ctx, clients, otherID, []*ateapi.EgressRule{otherHTTPS, otherHTTP})
+		createAndResumeActorWithRules(t, ctx, clients, otherID, []*ateapi.EgressRule{
+			e2e.EgressAllowPrivateOrigin(otherHTTPS),
+			e2e.EgressAllowPrivateOrigin(otherHTTP),
+		})
 		waitForActorState(t, ctx, clients, otherID, ateapi.ActorState_ACTOR_STATE_RUNNING)
 		otherActor, err := clients.SubstrateAPI.GetActor(ctx, &ateapi.GetActorRequest{
 			Actor: &ateapi.ObjectRef{Atespace: probeNamespace, Name: otherID},
@@ -502,7 +505,12 @@ func createAndResumeActor(t *testing.T, ctx context.Context, clients *e2e.Client
 	stsEffect := &ateapi.HttpRuleEffects{ReplaceHeaders: []*ateapi.CredentialHeader{tokenExchangeInjection("https://" + stsHost + "/token")}}
 	stsHTTPSRule.Https.Effects = stsEffect
 	stsHTTPRule.Http.Effects = stsEffect
-	rules := []*ateapi.EgressRule{echoHTTPSRule, echoHTTPRule, stsHTTPSRule, stsHTTPRule}
+	rules := []*ateapi.EgressRule{
+		e2e.EgressAllowPrivateOrigin(echoHTTPSRule),
+		e2e.EgressAllowPrivateOrigin(echoHTTPRule),
+		e2e.EgressAllowPrivateOrigin(stsHTTPSRule),
+		e2e.EgressAllowPrivateOrigin(stsHTTPRule),
+	}
 	for _, credential := range []struct {
 		host string
 		uri  string
@@ -512,8 +520,8 @@ func createAndResumeActor(t *testing.T, ctx context.Context, clients *e2e.Client
 		{unauthorizedHost, "ate-secret://k8s.io/default/kube-system/api-token/token"},
 	} {
 		rules = append(rules,
-			e2e.EgressInjectHeader("Authorization", "Bearer ", credential.uri, credential.host),
-			e2e.EgressInjectHeaderHTTP("Authorization", "Bearer ", credential.uri, credential.host),
+			e2e.EgressAllowPrivateOrigin(e2e.EgressInjectHeader("Authorization", "Bearer ", credential.uri, credential.host)),
+			e2e.EgressAllowPrivateOrigin(e2e.EgressInjectHeaderHTTP("Authorization", "Bearer ", credential.uri, credential.host)),
 		)
 	}
 	for _, failure := range []struct {
@@ -528,7 +536,7 @@ func createAndResumeActor(t *testing.T, ctx context.Context, clients *e2e.Client
 		httpsRule, httpRule := e2e.EgressAllowHTTPS(failure.host), e2e.EgressAllowHTTP(failure.host)
 		httpsRule.Https.Effects = effect
 		httpRule.Http.Effects = effect
-		rules = append(rules, httpsRule, httpRule)
+		rules = append(rules, e2e.EgressAllowPrivateOrigin(httpsRule), e2e.EgressAllowPrivateOrigin(httpRule))
 	}
 	createAndResumeActorWithRules(t, ctx, clients, id, rules)
 }

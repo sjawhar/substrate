@@ -17,6 +17,7 @@ package config
 import (
 	"fmt"
 	"math"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -215,6 +216,18 @@ func buildConfig(root string, env map[string]string, r *Resolved) (*Config, erro
 		return nil, &InvalidError{Value: v, Want: "an integer from 1 to 2147483647"}
 	}
 
+	deniedRangesValue, _ := r.Value("atenet.egress.deniedAddressRanges")
+	var deniedRanges []netip.Prefix
+	if raw := strings.TrimSpace(deniedRangesValue.Raw); raw != "" {
+		for cidr := range strings.SplitSeq(raw, ",") {
+			prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr))
+			if err != nil {
+				return nil, &InvalidError{Value: deniedRangesValue, Want: fmt.Sprintf("comma-separated CIDRs (%v)", err)}
+			}
+			deniedRanges = append(deniedRanges, prefix.Masked())
+		}
+	}
+
 	kubeconfig, kubeconfigEnv := splitKubeconfig(r)
 
 	// One configured connection serves both pools; both empty selects the
@@ -298,6 +311,7 @@ func buildConfig(root string, env map[string]string, r *Resolved) (*Config, erro
 		EgressPEPCacheTTL:              egressPEPCacheTTL,
 		EgressPEPCacheTTLSet:           r.Supplied("atenet.egress.pepCacheTTL"),
 		EgressReplicas:                 egressReplicas,
+		EgressDeniedAddressRanges:      deniedRanges,
 		ClusterSize:                    r.String("clusterSize"),
 		CordonSystemInfraComponents:    r.Bool("cordonSystemInfraComponents"),
 		FakeDataPlane:                  r.Bool("fakeDataPlane.enabled"),
@@ -432,6 +446,10 @@ func validateResolved(cfg *Config, r *Resolved) error {
 	case RouterEnvoy, RouterAgentgateway:
 	default:
 		return &InvalidError{Value: dataplane, Want: RouterEnvoy + " or " + RouterAgentgateway}
+	}
+	if len(cfg.EgressDeniedAddressRanges) != 0 && cfg.Router == RouterAgentgateway {
+		ranges, _ := r.Value("atenet.egress.deniedAddressRanges")
+		return &ConflictError{A: ranges, B: dataplane, Why: "agentgateway does not implement gateway address denies"}
 	}
 	if err := validateSkippedGateways(cfg, r); err != nil {
 		return err

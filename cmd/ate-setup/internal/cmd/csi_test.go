@@ -81,7 +81,7 @@ func TestAnUnknownCSIDriverIsRejectedBeforeAnythingRuns(t *testing.T) {
 // The accepted spellings have to make it past the same check, including the
 // bare `setup csi` that takes the default.
 func TestAcceptedCSIDriversPassArgumentValidation(t *testing.T) {
-	accepted := []string{"nfs", "hostpath", "both", "none"}
+	accepted := []string{"nfs", "nfs-driver-only", "hostpath", "both", "none"}
 
 	t.Run("setup csi", func(t *testing.T) {
 		for _, driver := range accepted {
@@ -144,6 +144,7 @@ func TestCSIDriverFromTheEnvironmentIsStillRejected(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "accepted", driver: "nfs"},
+		{name: "driver only", driver: "nfs-driver-only"},
 		{name: "rejected", driver: "hostpaht", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

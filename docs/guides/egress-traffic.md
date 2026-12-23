@@ -91,6 +91,30 @@ See [Refusal responses and policy changes](#refusal-responses-and-policy-changes
 for policy-refresh semantics and the distinction between DNS refusals and HTTP
 policy denials.
 
+### Private destinations
+
+With the Envoy dataplane, egress rules refuse private addresses by default:
+`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, and
+`fc00::/7`, including IPv4-mapped and well-known NAT64 forms of those IPv4
+ranges. Set `privateAddresses: PRIVATE_ADDRESSES_ALLOW` on an `http`, `https`,
+or `tlsPassthrough` rule to opt in. Every hostname on that rule must be exact.
+
+The gateway still refuses loopback, link-local, and cloud metadata addresses.
+With `ate-setup`, add other unconditional denies with
+`atenet.egress.deniedAddressRanges`, `ATE_EGRESS_DENIED_ADDRESS_RANGES`, or
+`--egress-denied-address-ranges`. Specify comma-separated CIDRs.
+
+The gateway checks new connections. It does not recheck an open tunnel when
+the list changes. A replacement gateway starts only with a bootstrap for its
+pod's deny list. The installer needs permission to list gateway pods. It waits
+for each pod on the previous list to stop serving before it reports completion.
+
+Envoy filters the addresses it resolves, including each answer in a mixed
+IPv4 and IPv6 response. If a DNS refresh yields only denied addresses,
+Envoy can keep a previously approved address. It does not dial the denied
+addresses. A denied HTTP request receives `403`; denied raw TLS closes
+during the handshake without an HTTP response.
+
 ### WebSocket
 
 A `ws://` handshake is decided by the actor's `http` rules and a `wss://`

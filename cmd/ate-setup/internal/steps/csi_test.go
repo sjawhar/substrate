@@ -286,9 +286,10 @@ func TestCSIDriverSpellings(t *testing.T) {
 		driver string
 		want   csiDriverSpec
 	}{
-		{"nfs", csiDriverSpec{nfs: true}},
+		{"nfs", csiDriverSpec{nfs: true, nfsServer: true}},
+		{"nfs-driver-only", csiDriverSpec{nfs: true}},
 		{"hostpath", csiDriverSpec{hostpath: true}},
-		{"both", csiDriverSpec{hostpath: true, nfs: true}},
+		{"both", csiDriverSpec{hostpath: true, nfs: true, nfsServer: true}},
 		{"none", csiDriverSpec{}},
 	} {
 		t.Run(tc.driver, func(t *testing.T) {

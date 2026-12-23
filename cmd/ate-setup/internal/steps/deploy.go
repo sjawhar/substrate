@@ -41,8 +41,7 @@ var crdGVK = schema.GroupVersionKind{
 
 // DeployOptions carries the per-invocation choices for DeployAteSystem.
 type DeployOptions struct {
-	// SetupCSI additionally installs the CSI driver (nfs, hostpath, both, none).
-	// Kind only. The hostpath driver is Kind only.
+	// SetupCSI selects the optional CSI drivers. Only hostpath requires Kind.
 	SetupCSI string
 	// SandboxClasses selects the default SandboxConfigs to install
 	// (comma-separated: gvisor, microvm; empty defaults to both).

@@ -103,10 +103,10 @@ func TestActorEgressMITMTrust(t *testing.T) {
 	// while the probe dials 443.
 	const id = "probe-mitm"
 	createAndResumeActor(t, ctx, clients, id,
-		e2e.EgressAllowHTTP(mitm.SvcName(), mitm.SvcName()+".cluster.local"),
-		e2e.EgressAllowHTTPS(mitm.SvcName()),
-		e2e.EgressAllowPassthrough(passthrough.SvcName()),
-		e2e.EgressAllowPassthroughOnPorts([]int32{8443}, passthrough.SvcName()+".cluster.local"),
+		e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTP(mitm.SvcName(), mitm.SvcName()+".cluster.local")),
+		e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTPS(mitm.SvcName())),
+		e2e.EgressAllowPrivateOrigin(e2e.EgressAllowPassthrough(passthrough.SvcName())),
+		e2e.EgressAllowPrivateOrigin(e2e.EgressAllowPassthroughOnPorts([]int32{8443}, passthrough.SvcName()+".cluster.local")),
 		clientCertRule(clientCertOrigin),
 	)
 	waitForActorState(t, ctx, clients, probeNamespace, id, ateapi.ActorState_ACTOR_STATE_RUNNING)
@@ -429,7 +429,7 @@ func clientCertRule(origin e2e.Server) *ateapi.EgressRule {
 			ActorJwt: &ateapi.ActorJwtSource{Audiences: []string{"https://" + origin.SvcName()}, ExpirationSeconds: 900},
 		}}}
 	}
-	return rule
+	return e2e.EgressAllowPrivateOrigin(rule)
 }
 
 // createAndResumeActor mirrors the identity suite's self-healing actor

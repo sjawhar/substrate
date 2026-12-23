@@ -36,6 +36,7 @@ every setting with its environment variable.
 | `--experimental-additional-egress-extproc-service NS/SVC:PORT` | External processor authorization filter |
 | `--egress-upstream-ca-bundle-configmap NAME[/KEY]` | ConfigMap in `ate-system` whose key (default `ca.crt`) replaces the roots atenet-egress trusts for HTTPS origins on either dataplane, for origins signed by a private CA. See [`docs/guides/egress-credential-injection.md`](../../docs/guides/egress-credential-injection.md#origins-signed-by-a-private-ca). `ATE_EGRESS_UPSTREAM_CA_BUNDLE_CONFIGMAP` when the flag is absent |
 | `--egress-pep-cache-ttl DURATION` | Local policy cache TTL for Envoy's egress PEP filter in whole seconds (default `5s`; `0s` disables local caching). `ATE_EGRESS_PEP_CACHE_TTL` when the flag is absent |
+| `--egress-denied-address-ranges CIDR[,CIDR...]` | Block these addresses in the Envoy gateway, including for rules that allow private destinations. `ATE_EGRESS_DENIED_ADDRESS_RANGES` when the flag is absent |
 | `--credential-provider JSON` | Required by `deploy ate-system` and `deploy atenet`, except with `--no-atenet-egress`. A JSON object: `{"name":"k8s.io"}` deploys and uses the bundled Kubernetes Secrets provider, with a NetworkPolicy that admits only the egress gateway; `{"enabled":false}` turns egress credential injection off; `{"name":"<provider>","address":"<host>:<port>"}` uses a provider you deploy yourself. A JSON array of provider objects selects several, each serving the `ate-secret://` URIs its name is the host of. See [`docs/guides/egress-credential-injection.md`](../../docs/guides/egress-credential-injection.md). `ATE_CREDENTIAL_PROVIDER` when the flag is absent |
 | `--ateapi-log-level LEVEL` | ate-api-server log level: `debug`, `info`, `warn`, or `error`. Written to the `ate-api-config` ConfigMap on every deploy when set; unset keeps the installed level (`info` on a new install). Changing the level updates the env-hash annotation and rolls `ate-api-server`. `ATE_API_LOG_LEVEL` when the flag is absent |
 | `--otlp-endpoint URL` | Send control plane telemetry to `URL` instead of the cluster default (see [`benchmarking/telemetry/README.md`](../../benchmarking/telemetry/README.md)). `ATE_OTLP_ENDPOINT` when the flag is absent |
@@ -180,12 +181,18 @@ Individual secrets and config that `deploy ate-system` creates automatically.
 
 - `setup csi [driver]`
 
-`driver` is one of `nfs`, `hostpath`, `both`, or `none`, and defaults to `nfs`. The hostpath is for KIND clusters only. NFS has no such
-restriction, but it does need the `nfsd` kernel module loaded on the nodes.
+`driver` is one of `nfs`, `nfs-driver-only`, `hostpath`, `both`, or `none`, and defaults to `nfs`.
+The hostpath driver is for Kind clusters only. The bundled NFS server in `nfs` and `both`
+requires the `nfsd` kernel module.
 
-When `ate-api-server` is deployed with the `ExternalVolumes` preview gate enabled,
-`setup csi` also registers the matching `CsiDriver` and `ExternalVolumeClass` (`csi-nfs`,
-`csi-hostpath`). Run it after `deploy ate-system`, or pass `--setup-csi` to `deploy ate-system`.
+Use `nfs-driver-only` with an existing NFS server. This installs the node and controller
+with mutual TLS and registers `csi-nfs` when `ExternalVolumes` is enabled. It does not
+deploy an NFS server, check for `nfsd`, or register an `ExternalVolumeClass`. Create each
+class with your own `csi.parameters.server` and `csi.parameters.share`.
+
+The bundled NFS and hostpath modes also register their demo classes when
+`ExternalVolumes` is enabled. Run `setup csi` after `deploy ate-system`, or pass
+`--setup-csi` to `deploy ate-system`.
 
 
 ## Benchmarks

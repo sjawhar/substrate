@@ -135,6 +135,11 @@ impl EgressPolicyPepFilter {
       EGRESS_DIAL_HOST_KEY,
       hostname,
     );
+    envoy_filter.set_dynamic_metadata_string(
+      EGRESS_METADATA_NAMESPACE,
+      "address_scope",
+      if rule.allow_private_addresses { "private" } else { "public" },
+    );
     envoy_filter.clear_route_cache();
     EnforcementOutcome::AllowedLocally
   }
@@ -248,6 +253,7 @@ mod tests {
       ports: ports.to_vec(),
       any_port,
       has_effects,
+      allow_private_addresses: false,
     }
   }
 
@@ -413,6 +419,7 @@ mod tests {
         ports: vec![443],
         any_port: false,
         has_effects: false,
+        allow_private_addresses: false,
       },
       PolicyRule {
         pattern: "pinned.example.com".to_string(),
@@ -420,6 +427,7 @@ mod tests {
         ports: vec![443],
         any_port: false,
         has_effects: false,
+        allow_private_addresses: false,
       },
       https_rule("example.com", &[8443], false, false),
     ]);
@@ -472,7 +480,7 @@ mod tests {
       .withf(|key, value| key == ATE_POLICY_EGRESS_SKIP_CALLOUT && value == b"true")
       .times(1)
       .returning(|_, _| true);
-    allowed_mock.expect_set_dynamic_metadata_string().times(2).returning(|_, _, _| {});
+    allowed_mock.expect_set_dynamic_metadata_string().times(3).returning(|_, _, _| {});
     allowed_mock.expect_clear_route_cache().times(1).returning(|| {});
     assert_eq!(
       filter.enforce_egress_policy(&mut allowed_mock, &policy),
@@ -510,7 +518,10 @@ mod tests {
   #[test]
   fn test_enforce_egress_policy_rule_without_effects_skips_ext_proc() {
     let filter = test_filter();
-    let policy = EgressPolicy::from_rules(vec![https_rule("example.com", &[443], false, false)]);
+    let policy = EgressPolicy::from_rules(serde_json::from_str(r#"[
+      {"pattern":"example.com","protocol":"https","ports":[443],"allow_private_addresses":true},
+      {"pattern":"*","protocol":"https","ports":[443]}
+    ]"#).unwrap());
     for (sni, authority) in [
       (&b"example.com"[..], &b"example.com:443"[..]),
       (&b"EXAMPLE.COM."[..], &b"example.com.:443"[..]),
@@ -538,6 +549,13 @@ mod tests {
           namespace == EGRESS_METADATA_NAMESPACE
             && key == EGRESS_DIAL_HOST_KEY
             && value == "example.com"
+        })
+        .times(1)
+        .returning(|_, _, _| {});
+      mock_filter
+        .expect_set_dynamic_metadata_string()
+        .withf(|namespace, key, value| {
+          namespace == EGRESS_METADATA_NAMESPACE && key == "address_scope" && value == "private"
         })
         .times(1)
         .returning(|_, _, _| {});
@@ -713,7 +731,7 @@ mod tests {
       .withf(|key, value| key == ATE_POLICY_EGRESS_SKIP_CALLOUT && value == b"true")
       .times(1)
       .returning(|_, _| true);
-    mock_filter.expect_set_dynamic_metadata_string().times(2).returning(|_, _, _| {});
+    mock_filter.expect_set_dynamic_metadata_string().times(3).returning(|_, _, _| {});
     mock_filter.expect_clear_route_cache().times(1).returning(|| {});
     mock_filter
       .expect_increment_counter()

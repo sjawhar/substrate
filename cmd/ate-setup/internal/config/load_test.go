@@ -75,6 +75,29 @@ func TestKindKeepsExplicitValuesButNotAmbientOnes(t *testing.T) {
 	})
 }
 
+func TestLoadEgressDeniedAddressRanges(t *testing.T) {
+	for _, tc := range []struct {
+		name, dataplane, ranges, errContains string
+	}{
+		{name: "valid CIDRs", ranges: "10.2.3.4/32,fd00:2::/64"},
+		{name: "each item must be a CIDR", ranges: "10.2.3.4/32,not-a-cidr", errContains: "not-a-cidr"},
+		{name: "agentgateway cannot install the deny", dataplane: RouterAgentgateway, ranges: "10.2.3.4/32", errContains: "agentgateway"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loadEnv(t)
+			t.Setenv("ATE_EGRESS_DENIED_ADDRESS_RANGES", tc.ranges)
+			_, err := Load(Options{Router: tc.dataplane})
+			if tc.errContains == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.errContains) {
+				t.Fatalf("Load() error = %v, want %q", err, tc.errContains)
+			}
+		})
+	}
+}
+
 // The file layer outranks the environment, which the dotfile does not.
 func TestLoadFlagsFileOutranksEnvironment(t *testing.T) {
 	loadEnv(t)

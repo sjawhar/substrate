@@ -609,6 +609,28 @@ func TestValidateEgressPolicyRules(t *testing.T) {
 			p.Rules[0] = passthroughRule(portNumbers(443), "api.example.com", "*")
 		},
 	}, {
+		name: "http cannot opt a wildcard into private addresses",
+		mutate: func(p *ateapi.EgressPolicy) {
+			p.Rules[0] = trivialHTTPRule("exact.example.com")
+			p.Rules[0].Http.Hostnames = append(p.Rules[0].Http.Hostnames, "*.example.com")
+			p.Rules[0].Http.PrivateAddresses = ateapi.PrivateAddresses_PRIVATE_ADDRESSES_ALLOW
+		},
+		want: field.ErrorList{field.Invalid(httpRule.Child("private_addresses"), nil, "")},
+	}, {
+		name: "https cannot opt a wildcard into private addresses",
+		mutate: func(p *ateapi.EgressPolicy) {
+			p.Rules[0] = httpsRule(portNumbers(443), "*.example.com")
+			p.Rules[0].Https.PrivateAddresses = ateapi.PrivateAddresses_PRIVATE_ADDRESSES_ALLOW
+		},
+		want: field.ErrorList{field.Invalid(rule.Child("https", "private_addresses"), nil, "")},
+	}, {
+		name: "passthrough cannot opt a wildcard into private addresses",
+		mutate: func(p *ateapi.EgressPolicy) {
+			p.Rules[0] = passthroughRule(portNumbers(443), "*")
+			p.Rules[0].TlsPassthrough.PrivateAddresses = ateapi.PrivateAddresses_PRIVATE_ADDRESSES_ALLOW
+		},
+		want: field.ErrorList{field.Invalid(rule.Child("tls_passthrough", "private_addresses"), nil, "")},
+	}, {
 		name: "tls passthrough rule without ports",
 		mutate: func(p *ateapi.EgressPolicy) {
 			p.Rules[0] = passthroughRule(nil, "api.example.com")

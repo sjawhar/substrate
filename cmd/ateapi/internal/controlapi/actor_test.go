@@ -1036,6 +1036,9 @@ func TestCreateActor_GoldenTagDefault(t *testing.T) {
 					t.Fatal(err)
 				}
 				actor.SourceTag = &ateapi.ObjectRef{Atespace: ref.Atespace, Name: "explicit"}
+				if !tagCloneEnabled {
+					wantCode = codes.Unimplemented
+				}
 			}
 			svc := &ServiceImpl{gates: testGates, store: persistence}
 			created, err := svc.CreateActor(ctx, actor)

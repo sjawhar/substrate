@@ -77,8 +77,8 @@ func TestEgressUpstreamCABundle(t *testing.T) {
 	// policy has to allow the cluster.local name too.
 	const id = "probe-upstream-ca"
 	createAndResumeActor(t, ctx, clients, id,
-		e2e.EgressAllowHTTP(origin.SvcName(), origin.SvcName()+".cluster.local"),
-		e2e.EgressAllowHTTPS(origin.SvcName()),
+		e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTP(origin.SvcName(), origin.SvcName()+".cluster.local")),
+		e2e.EgressAllowPrivateOrigin(e2e.EgressAllowHTTPS(origin.SvcName())),
 	)
 	waitForActorState(t, ctx, clients, probeNamespace, id, ateapi.ActorState_ACTOR_STATE_RUNNING)
 

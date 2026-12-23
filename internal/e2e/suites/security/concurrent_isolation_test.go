@@ -34,6 +34,8 @@ import (
 	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/internal/e2e"
 	"go.ate.dev/substrate/internal/resources"
+	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -165,19 +167,6 @@ func TestConcurrentActorIsolation(t *testing.T) {
 	t.Run("DirectActorToActorTrafficBlocked", func(t *testing.T) {
 		t.Log("An actor must not open a connection directly to another actor (T-17)")
 
-		// Actors have egress denied by default. Grant actor A an allow-all
-		// EgressPolicy and verify with a positive control that actor A can
-		// reach an in-cluster HTTP server through egress, so that failure to
-		// reach worker B is attributable to the worker NetworkPolicy rather
-		// than egress being off.
-		//
-		// The control is a pod in the worker pods' own namespace, dialed by
-		// pod IP exactly as worker B is below. The worker NetworkPolicy
-		// selects pods by their ate.dev/worker-pool label, which this pod
-		// does not carry, so that policy is the one difference between the
-		// dial that must succeed and the dials that must not.
-		e2e.EnsureEgressPolicy(t, ctx, clients, &ateapi.ObjectRef{Atespace: ns.a, Name: actorName}, e2e.EgressAllowAll()...)
-
 		const controlName, controlPort = "egress-control", 8080
 		e2e.DeployServerPod(t, ctx, e2e.ServerPod{
 			Name:       controlName,
@@ -194,7 +183,16 @@ func TestConcurrentActorIsolation(t *testing.T) {
 		if controlPod.Status.PodIP == "" {
 			t.Fatalf("control pod %s/%s has no PodIP", ns.a, controlName)
 		}
-		controlURL := fmt.Sprintf("http://%s/healthz", net.JoinHostPort(controlPod.Status.PodIP, strconv.Itoa(controlPort)))
+		workerIP := getWorkerPodIP(t, ctx, clients, ns.b, actorName)
+		// Exact headless names let both requests reach the endpoint Pod IPs
+		// without making the gateway's private-address filter the disqualifier.
+		controlHost := makeIsolationDialName(t, ctx, clients, ns.a, "control-pod", controlPod.Status.PodIP, controlPort)
+		workerHost := makeIsolationDialName(t, ctx, clients, ns.a, "isolated-worker", workerIP, 443, 8443, 8080)
+		rule := e2e.EgressAllowHTTP(controlHost, workerHost)
+		rule.Http.Ports = &ateapi.Ports{Numbers: []int32{443, 8443, 8080}}
+		rule.Http.PrivateAddresses = ateapi.PrivateAddresses_PRIVATE_ADDRESSES_ALLOW
+		e2e.EnsureEgressPolicy(t, ctx, clients, refA.ToObjectRef(), rule)
+		controlURL := fmt.Sprintf("http://%s/healthz", net.JoinHostPort(controlHost, strconv.Itoa(controlPort)))
 		controlResp := probeFetchUntilReached(t, ctx, rc, refA, controlURL)
 		if controlResp.Error != "" || controlResp.Status != "200" {
 			t.Fatalf("control: actor %s egress fetch to %s = %+v, want status 200 and no error — actor egress is not working, so the worker-pod dial check below would be vacuous",
@@ -207,20 +205,12 @@ func TestConcurrentActorIsolation(t *testing.T) {
 			t.Fatalf("control: actor %s /whoami through router = %+v, want uid=%q", refB, gotB, uidB)
 		}
 
-		workerPodIP_B := getWorkerPodIP(t, ctx, clients, ns.b, actorName)
-		t.Logf("discovered worker B pod IP: %s", workerPodIP_B)
-
 		// Worker pods listen on 443 (atunnel HTTPS), 8443 (atunnel CONNECT),
 		// and 8080 (ateworker /readyz); see buildDeploymentApplyConfig in
 		// cmd/atecontroller/internal/controllers/workerpool_apply.go.
-		// Dial all three over cleartext HTTP so atenet-egress matches
-		// EgressAllowAll()'s all-ports HttpRule on the IP literal and attempts
-		// a TCP connection to workerPodIP_B:<port> on the pod network (an
-		// https:// request to an IP literal carries no SNI per RFC 6066 and
-		// would be rejected at atenet-egress before any packet is sent toward
-		// worker B).
+		// Cleartext lets the gateway match the authorized name on each port.
 		for _, port := range []int{443, 8443, 8080} {
-			targetURL := fmt.Sprintf("http://%s/readyz", net.JoinHostPort(workerPodIP_B, strconv.Itoa(port)))
+			targetURL := fmt.Sprintf("http://%s/readyz", net.JoinHostPort(workerHost, strconv.Itoa(port)))
 			got := probeFetch(t, ctx, rc, refA, targetURL)
 			if !isBlockedWorkerDial(got) {
 				t.Errorf("actor %s reached worker B at %s (status %q, body %q, error %q) — NetworkPolicy did not block traffic to worker B across the pod network",
@@ -268,6 +258,32 @@ func TestConcurrentActorIsolation(t *testing.T) {
 				refB, markerConcurrentA, refA, got.Content)
 		}
 	})
+}
+
+func makeIsolationDialName(t *testing.T, ctx context.Context, clients *e2e.Clients, namespace, name, ip string, ports ...int32) string {
+	t.Helper()
+	var servicePorts []corev1.ServicePort
+	for _, port := range ports {
+		servicePorts = append(servicePorts, corev1.ServicePort{Name: fmt.Sprintf("tcp-%d", port), Port: port})
+	}
+	if _, err := clients.K8s.CoreV1().Services(namespace).Create(ctx, &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec:       corev1.ServiceSpec{ClusterIP: corev1.ClusterIPNone, Ports: servicePorts},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	family := discoveryv1.AddressTypeIPv4
+	if strings.Contains(ip, ":") {
+		family = discoveryv1.AddressTypeIPv6
+	}
+	if _, err := clients.K8s.DiscoveryV1().EndpointSlices(namespace).Create(ctx, &discoveryv1.EndpointSlice{
+		ObjectMeta:  metav1.ObjectMeta{Name: name, Labels: map[string]string{discoveryv1.LabelServiceName: name}},
+		AddressType: family,
+		Endpoints:   []discoveryv1.Endpoint{{Addresses: []string{ip}}},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return name + "." + namespace + ".svc.cluster.local"
 }
 
 func deployConcurrentAtespaces(t *testing.T, ctx context.Context, clients *e2e.Clients) atespaces {
