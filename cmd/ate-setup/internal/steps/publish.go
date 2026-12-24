@@ -157,7 +157,27 @@ func (e *Env) PublishWorkerImages(ctx context.Context, w io.Writer) error {
 type PublishReleaseOptions struct {
 	// Overwrite rebuilds and replaces images the registry already holds for
 	// the tag. Without it, a complete set is left alone.
-	Overwrite bool
+	Overwrite      bool
+	EnvoyCacheFrom string
+	EnvoyCacheTo   string
+}
+
+func (opts PublishReleaseOptions) dockerFlags(img images.DockerfileImage, labels []string) []string {
+	flags := make([]string, 0, len(labels)+3)
+	for _, label := range labels {
+		flags = append(flags, "--label="+label)
+	}
+	if img.Name != images.EnvoyDataplane.Name {
+		return flags
+	}
+	if opts.EnvoyCacheFrom != "" {
+		// Reuse the Rust build, but refresh the live Ubuntu security upgrades.
+		flags = append(flags, "--cache-from="+opts.EnvoyCacheFrom, "--no-cache-filter=runtime")
+	}
+	if opts.EnvoyCacheTo != "" {
+		flags = append(flags, "--cache-to="+opts.EnvoyCacheTo)
+	}
+	return flags
 }
 
 // releaseImageRefs returns the tagged reference of every image a release
@@ -238,16 +258,11 @@ func (e *Env) PublishReleaseImages(ctx context.Context, w io.Writer, opts Publis
 		images.VersionLabel + "=" + tag,
 	}
 	// The Dockerfile images are slower to build and likelier to fail, so they
-	// go first: a failure there publishes nothing under the tag. They ignore
-	// DOCKER_BUILD_FLAGS, so a release restores no build cache.
-	var dockerFlags []string
-	for _, label := range labels {
-		dockerFlags = append(dockerFlags, "--label="+label)
-	}
+	// go first: a failure there publishes nothing under the tag.
 	var refs []string
 	for _, img := range images.ReleaseDockerfileImages() {
 		ref, err := images.PublishDockerfileImage(ctx, e.Cfg.Root, e.Cfg.KODockerRepo, img.Name, tag,
-			e.Cfg.Path(img.Context), e.Cfg.KODefaultPlatforms, dockerFlags)
+			e.Cfg.Path(img.Context), e.Cfg.KODefaultPlatforms, opts.dockerFlags(img, labels))
 		if err != nil {
 			return err
 		}

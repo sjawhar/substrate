@@ -67,7 +67,12 @@ built unless --overwrite is set. After pushing, every image is checked for
 every platform, and a missing one fails the command.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		opts := steps.PublishReleaseOptions{Overwrite: env.Cfg.Resolved().Bool("publish.overwrite")}
+		cfg := env.Cfg.Resolved()
+		opts := steps.PublishReleaseOptions{
+			Overwrite:      cfg.Bool("publish.overwrite"),
+			EnvoyCacheFrom: cfg.String("publish.envoyCacheFrom"),
+			EnvoyCacheTo:   cfg.String("publish.envoyCacheTo"),
+		}
 		return env.PublishReleaseImages(cmd.Context(), cmd.OutOrStdout(), opts)
 	},
 }
@@ -110,5 +115,17 @@ func init() {
 		Commands: []string{publishReleaseImagesPath},
 		Usage:    "Rebuild and replace images the registry already holds for the tag",
 	})
+	config.RegisterCommand(
+		config.Setting{
+			Key: "publish.envoyCacheFrom", Env: "ATE_PUBLISH_ENVOY_CACHE_FROM", Flag: "envoy-cache-from",
+			Kind: config.KindString, Commands: []string{publishReleaseImagesPath},
+			Usage: "BuildKit --cache-from specification for the Envoy image",
+		},
+		config.Setting{
+			Key: "publish.envoyCacheTo", Env: "ATE_PUBLISH_ENVOY_CACHE_TO", Flag: "envoy-cache-to",
+			Kind: config.KindString, Commands: []string{publishReleaseImagesPath},
+			Usage: "BuildKit --cache-to specification for the Envoy image",
+		},
+	)
 	config.BindCommandFlags(publishReleaseImagesPath, publishReleaseImagesCmd.Flags())
 }

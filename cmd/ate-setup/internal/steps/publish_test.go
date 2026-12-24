@@ -208,6 +208,33 @@ func TestPublishReleaseImagesRequiresBuildx(t *testing.T) {
 	}
 }
 
+func TestReleaseDockerFlags(t *testing.T) {
+	const from = "type=local,src=/tmp/previous cache"
+	const to = "type=registry,ref=registry.example/envoy:cache,mode=max"
+	for _, tc := range []struct {
+		name  string
+		image images.DockerfileImage
+		opts  PublishReleaseOptions
+		want  []string
+	}{
+		{"default", images.EnvoyDataplane, PublishReleaseOptions{}, []string{"--label=release=v1.2.3"}},
+		{"import and export", images.EnvoyDataplane, PublishReleaseOptions{EnvoyCacheFrom: from, EnvoyCacheTo: to}, []string{
+			"--label=release=v1.2.3", "--cache-from=" + from, "--no-cache-filter=runtime", "--cache-to=" + to,
+		}},
+		{"export only", images.EnvoyDataplane, PublishReleaseOptions{EnvoyCacheTo: to}, []string{
+			"--label=release=v1.2.3", "--cache-to=" + to,
+		}},
+		{"unrelated Dockerfile", images.DockerfileImage{Name: "other"}, PublishReleaseOptions{EnvoyCacheFrom: from, EnvoyCacheTo: to}, []string{"--label=release=v1.2.3"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.opts.dockerFlags(tc.image, []string{"release=v1.2.3"})
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("Docker flags = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // A binary for a version that is not a release tag is never built.
 func TestPublishReleaseBinariesRejectsANonReleaseTag(t *testing.T) {
 	t.Setenv("VERSION", "dev")

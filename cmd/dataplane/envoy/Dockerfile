@@ -55,7 +55,7 @@ RUN arch="$(cat /target-arch)" \
 # Pin the multi-platform image index, not one platform's manifest, so that the
 # --platform the installer passes (the host architecture on kind, linux/amd64
 # otherwise) selects a matching Envoy binary.
-FROM envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb
+FROM envoyproxy/envoy:v1.40.2@sha256:8de97e654644827d62afdbf7e1d3dc9fee01a8690d410dd1c63a30dc6b6cecbb AS runtime
 
 # The Envoy image is Ubuntu 22.04, and its releases do not pick up Ubuntu's
 # security updates between Envoy versions. Upgrade only the packages that
