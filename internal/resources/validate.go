@@ -511,16 +511,19 @@ func ValidateDropCapabilities(fldPath *field.Path, caps []string) field.ErrorLis
 	return errs
 }
 
-// AllowedDevices are the device nodes of the sandbox kernel a container may
-// ask for.
-var AllowedDevices = sets.New("/dev/fuse", "/dev/net/tun")
+// AllowedDevices maps sandbox character device paths to Linux device numbers.
+// The microVM guest kernel and gVisor Sentry use the same numbers.
+var AllowedDevices = map[string]struct{ Major, Minor int64 }{
+	"/dev/fuse":    {10, 229},
+	"/dev/net/tun": {10, 200},
+}
 
 // ValidateDevices accepts only AllowedDevices.
 func ValidateDevices(fldPath *field.Path, devices []string) field.ErrorList {
 	var errs field.ErrorList
 	for i, d := range devices {
-		if !AllowedDevices.Has(d) {
-			errs = append(errs, field.NotSupported(fldPath.Index(i), d, sets.List(AllowedDevices)))
+		if _, ok := AllowedDevices[d]; !ok {
+			errs = append(errs, field.NotSupported(fldPath.Index(i), d, slices.Sorted(maps.Keys(AllowedDevices))))
 		}
 	}
 	return errs

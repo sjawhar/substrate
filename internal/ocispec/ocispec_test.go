@@ -26,8 +26,6 @@ import (
 	"go.ate.dev/substrate/internal/imagecache"
 	"go.ate.dev/substrate/internal/nodepath"
 	"go.ate.dev/substrate/internal/proto/ateworkerpb"
-	"go.ate.dev/substrate/internal/resources"
-	"k8s.io/apimachinery/pkg/util/sets"
 )
 
 // mustBuild returns Build(o), or fails.
@@ -242,13 +240,6 @@ func TestBuild_Devices(t *testing.T) {
 
 	if _, err := Build(Options{Container: &ateworkerpb.Container{ContainerSpec: &ateworkerpb.ContainerSpec{Args: []string{"/app"}, Devices: []string{"/dev/kvm"}}}}); err == nil {
 		t.Error("Build() with /dev/kvm = nil error, want an error")
-	}
-}
-
-// Build knows every device the API admits.
-func TestSandboxDevicesMatchAllowedDevices(t *testing.T) {
-	if got, want := sets.KeySet(sandboxDevices), resources.AllowedDevices; !got.Equal(want) {
-		t.Errorf("sandboxDevices = %v, resources.AllowedDevices = %v; want the same paths", sets.List(got), sets.List(want))
 	}
 }
 

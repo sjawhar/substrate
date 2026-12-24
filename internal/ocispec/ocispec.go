@@ -29,6 +29,7 @@ import (
 	"go.ate.dev/substrate/internal/imagecache"
 	"go.ate.dev/substrate/internal/nodepath"
 	"go.ate.dev/substrate/internal/proto/ateworkerpb"
+	"go.ate.dev/substrate/internal/resources"
 )
 
 // specFile is the OCI spec file name within a bundle.
@@ -72,28 +73,18 @@ func userNamespaceMappings() []specs.LinuxIDMapping {
 	return []specs.LinuxIDMapping{{ContainerID: 0, HostID: UserNamespaceHostID, Size: UserNamespaceSize}}
 }
 
-// sandboxDevice is a character device of the sandbox kernel.
-type sandboxDevice struct{ major, minor int64 }
-
-// sandboxDevices are the devices resources.AllowedDevices names. Both the
-// guest kernel and the Sentry use the Linux numbers.
-var sandboxDevices = map[string]sandboxDevice{
-	"/dev/fuse":    {10, 229},
-	"/dev/net/tun": {10, 200},
-}
-
 // linuxDevices returns the OCI device entries for paths, which atelet
 // validated against resources.AllowedDevices.
 func linuxDevices(paths []string) ([]specs.LinuxDevice, error) {
 	var out []specs.LinuxDevice
 	for _, p := range paths {
-		d, ok := sandboxDevices[p]
+		d, ok := resources.AllowedDevices[p]
 		if !ok {
 			return nil, fmt.Errorf("unknown device %q", p)
 		}
 		mode := os.FileMode(0o666)
 		var root uint32
-		out = append(out, specs.LinuxDevice{Path: p, Type: "c", Major: d.major, Minor: d.minor, FileMode: &mode, UID: &root, GID: &root})
+		out = append(out, specs.LinuxDevice{Path: p, Type: "c", Major: d.Major, Minor: d.Minor, FileMode: &mode, UID: &root, GID: &root})
 	}
 	return out, nil
 }
